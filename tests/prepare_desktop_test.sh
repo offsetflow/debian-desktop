@@ -9,6 +9,17 @@ command_log="$tmp_dir/commands.log"
 stub_dir="$tmp_dir/bin"
 mkdir -p "$stub_dir"
 
+# Run the real package stage with a stubbed font installer, without touching
+# the user's fonts or downloading files during this test.
+fixture_scripts="$tmp_dir/repo/scripts"
+mkdir -p "$fixture_scripts"
+cp "$repo_dir/scripts/prepare-desktop.sh" "$fixture_scripts/prepare-desktop.sh"
+cat >"$fixture_scripts/install-symbols-font.sh" <<'EOF'
+#!/bin/sh
+printf 'install-symbols-font.sh\n' >>"$COMMAND_LOG"
+EOF
+chmod +x "$fixture_scripts/install-symbols-font.sh"
+
 cat >"$stub_dir/sudo" <<'EOF'
 #!/bin/sh
 printf 'sudo' >>"$COMMAND_LOG"
@@ -27,14 +38,16 @@ EOF
 chmod +x "$stub_dir/sudo" "$stub_dir/apt-get"
 
 PATH="$stub_dir:$PATH" COMMAND_LOG="$command_log" \
-    "$repo_dir/scripts/prepare-desktop.sh"
+    "$fixture_scripts/prepare-desktop.sh"
 
 grep -Fqx 'sudo apt-get update' "$command_log"
 grep -Fqx 'apt-get update' "$command_log"
 grep -Fq 'sudo apt-get install --no-install-recommends -y' "$command_log"
+grep -Fqx 'install-symbols-font.sh' "$command_log"
 
 for package_name in \
     xserver-xorg-core \
+    x11-utils \
     dbus-x11 \
     libx11-dev \
     polybar \
@@ -45,11 +58,18 @@ for package_name in \
     gir1.2-gtk-3.0 \
     fcitx5-chinese-addons \
     pipewire-pulse \
+    cava \
+    fontconfig \
     fonts-font-awesome \
     fonts-comfortaa \
     fonts-noto-color-emoji \
     feh \
     ffmpeg \
+    mpv \
+    python3 \
+    util-linux \
+    systemd \
+    libxext-dev \
     i3lock \
     xss-lock \
     nsxiv \

@@ -32,6 +32,7 @@ for stage_name in \
     prepare-mise.sh \
     install-suckless.sh \
     install-picom.sh \
+    install-xwinwrap.sh \
     install-omz.sh \
     deploy.sh \
     set-default-shell.sh \
@@ -51,6 +52,7 @@ install-i3lock-color.sh
 prepare-mise.sh
 install-suckless.sh
 install-picom.sh
+install-xwinwrap.sh
 install-omz.sh
 deploy.sh
 set-default-shell.sh
@@ -72,6 +74,7 @@ install-i3lock-color.sh
 prepare-mise.sh
 install-suckless.sh
 install-picom.sh
+install-xwinwrap.sh
 install-omz.sh
 EOF
 diff -u "$tmp_dir/expected-failure.log" "$command_log"

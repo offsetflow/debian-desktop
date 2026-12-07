@@ -19,7 +19,7 @@ mkdir -p "$test_home/.config/picom" \
 
 for command_name in \
     dwm st dmenu picom polybar dunst dunstctl gsimplecal python3 startx fcitx5 pipewire wireplumber \
-    flameshot feh ffmpeg i3lock-color xss-lock nsxiv thunar zsh fzf fd rg nvim lua fdfind
+    flameshot feh ffmpeg mpv flock systemd-run i3lock-color xss-lock nsxiv thunar zsh fzf fd rg nvim lua fdfind
 do
     printf '#!/bin/sh\nexit 0\n' >"$stub_dir/$command_name"
     chmod +x "$stub_dir/$command_name"
@@ -28,6 +28,8 @@ printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/picom"
 chmod +x "$test_home/.local/bin/picom"
 printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/mise"
 chmod +x "$test_home/.local/bin/mise"
+printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/xwinwrap"
+chmod +x "$test_home/.local/bin/xwinwrap"
 ln -s "$(command -v dirname)" "$stub_dir/dirname"
 ln -s "$(command -v readlink)" "$stub_dir/readlink"
 ln -s "$(command -v git)" "$stub_dir/git"

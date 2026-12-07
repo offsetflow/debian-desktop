@@ -4,7 +4,7 @@ set -eu
 case "${0##*/}" in
     dwm-left) position=left ;;
     dwm-right) position=right ;;
-    *) position=${1:-left} ;;
+    *) position=${1:-right} ;;
 esac
 
 case "$position" in

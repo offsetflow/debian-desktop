@@ -28,6 +28,9 @@ for command_name in \
     flameshot \
     feh \
     ffmpeg \
+    mpv \
+    flock \
+    systemd-run \
     i3lock-color \
     xss-lock \
     nsxiv \
@@ -110,6 +113,11 @@ check_executable "$REPO_DIR/polybar/notification-center.py"
 check_executable "$REPO_DIR/dunst/launch.sh"
 check_executable "$REPO_DIR/wallpapers/set-wallpaper.sh"
 check_executable "$REPO_DIR/wallpapers/select-wallpaper.sh"
+check_executable "$HOME/.local/bin/xwinwrap"
+check_executable "$REPO_DIR/wallpapers/live-wallpaper.sh"
+check_executable "$REPO_DIR/wallpapers/download-los-angeles-night.sh"
+check_executable "$REPO_DIR/wallpapers/download-new-york-night.sh"
+check_executable "$REPO_DIR/scripts/install-xwinwrap.sh"
 check_executable "$REPO_DIR/lockscreen/lock.sh"
 check_executable "$REPO_DIR/lockscreen/render.py"
 check_executable "$REPO_DIR/scripts/install-i3lock-color.sh"

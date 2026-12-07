@@ -15,6 +15,8 @@ x11_runtime=(
     xserver-xorg-input-libinput
     xinit
     x11-xserver-utils
+    # CAVA 启动时通过 xprop 查询终端全屏状态，退出后恢复。
+    x11-utils
     dbus-x11
 )
 
@@ -38,10 +40,19 @@ desktop_runtime=(
     bluez
     libspa-0.2-bluetooth
     pavucontrol
+    # CAVA：在终端显示实时音乐频谱，通过 PipeWire 的 PulseAudio 兼容层取音。
+    cava
     pamixer
     flameshot
     feh
     ffmpeg
+    # 动态壁纸视频播放；xwinwrap 的进程锁由 util-linux 提供。
+    mpv
+    # python3 用于通过 mpv IPC 精确停止壁纸，不影响其他视频播放器。
+    python3
+    util-linux
+    # 用户级瞬态服务让视频在启动命令退出后持续播放。
+    systemd
     # 保留 Debian i3lock 包提供的 /etc/pam.d/i3lock；实际界面由用户级
     # i3lock-color 二进制负责。
     i3lock
@@ -61,6 +72,8 @@ desktop_runtime=(
 
 # 桌面字体：终端与界面字体、CJK 与 Emoji 回退字体和 Polybar 图标字体。
 fonts=(
+    # 用户级 Nerd Symbols 图标字体由下方 install-symbols-font.sh 安装。
+    fontconfig
     fonts-comfortaa
     fonts-jetbrains-mono
     fonts-noto-cjk
@@ -109,6 +122,8 @@ suckless_headers=(
     libxft-dev
     libxinerama-dev
     libxrender-dev
+    # xwinwrap 编译需要的 X Shape 扩展头文件。
+    libxext-dev
 )
 
 # Picom 的 X11/XCB、OpenGL、配置解析、事件循环和字体开发依赖。
@@ -152,3 +167,6 @@ sudo apt-get install --no-install-recommends -y \
     "${suckless_headers[@]}" \
     "${picom_headers[@]}" \
     "${i3lock_color_headers[@]}"
+
+# Debian 默认应用图标所需的 Symbols Nerd Font Mono，不安装整套补丁字体。
+"$(dirname "${BASH_SOURCE[0]}")/install-symbols-font.sh"

@@ -28,7 +28,7 @@
     separator_color = frame
     sort = update
 
-    font = Noto Sans CJK SC 9
+    font = Noto Sans CJK SC 8
     line_height = 1
     markup = full
     format = "<b>%s</b>\n%b"

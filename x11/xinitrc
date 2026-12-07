@@ -1,7 +1,7 @@
 #!/bin/sh
 
 # 设置显示器布局。外接屏始终作为主屏，参数决定它位于笔记本屏的左侧还是右侧。
-monitor_position=${1:-left}
+monitor_position=${1:-right}
 "$HOME/workspace/personal/debian-desktop/x11/setup-monitors.sh" "$monitor_position" || exit $?
 
 # 启动 X11 会话前先确保本机代理可用。

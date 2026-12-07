@@ -1,0 +1,115 @@
+#!/usr/bin/python3
+"""Run CAVA against Spotify's output, or the default playback monitor."""
+import configparser
+from contextlib import contextmanager
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+@contextmanager
+def fullscreen_terminal():
+    """Use dwm's EWMH fullscreen support and restore the terminal on exit."""
+    window_id = os.environ.get("WINDOWID")
+    if not window_id or not os.environ.get("DISPLAY"):
+        yield
+        return
+    x11 = None
+    display = None
+    changed = False
+    try:
+        window = int(window_id, 0)
+        previous = subprocess.check_output(
+            ["xprop", "-id", window_id, "_NET_WM_STATE"], text=True, stderr=subprocess.DEVNULL)
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        display = x11.XOpenDisplay(None)
+        if display and "_NET_WM_STATE_FULLSCREEN" not in previous:
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            root = x11.XDefaultRootWindow(display)
+            x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+            x11.XInternAtom.restype = ctypes.c_ulong
+            state = x11.XInternAtom(display, b"_NET_WM_STATE", 0)
+            fullscreen = x11.XInternAtom(display, b"_NET_WM_STATE_FULLSCREEN", 0)
+
+            class ClientMessage(ctypes.Structure):
+                _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                            ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                            ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                            ("format", ctypes.c_int), ("data", ctypes.c_long * 5)]
+
+            x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
+                                      ctypes.c_long, ctypes.c_void_p]
+            x11.XFlush.argtypes = [ctypes.c_void_p]
+
+            def send(action):
+                event = ClientMessage()
+                event.type, event.display, event.window = 33, display, window
+                event.message_type, event.format = state, 32
+                event.data[0], event.data[1], event.data[3] = action, fullscreen, 1
+                x11.XSendEvent(display, root, 0, (1 << 20) | (1 << 19), ctypes.byref(event))
+                x11.XFlush(display)
+
+            send(1)
+            changed = True
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"CAVA：无法自动全屏：{error}", file=sys.stderr)
+    try:
+        yield
+    finally:
+        if changed:
+            send(0)
+        if display:
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            x11.XCloseDisplay(display)
+
+
+def spotify_monitor(graph):
+    nodes = {item["id"]: item.get("info", {}).get("props", {}) for item in graph}
+    spotify = {
+        node_id for node_id, props in nodes.items()
+        if "spotify" in props.get("application.name", "").lower()
+        and props.get("media.class") == "Stream/Output/Audio"
+    }
+    for item in graph:
+        if not item["type"].endswith(":Link"):
+            continue
+        info = item.get("info", {})
+        sink = nodes.get(info.get("input-node-id"), {})
+        if (info.get("output-node-id") in spotify
+                and sink.get("media.class") == "Audio/Sink"
+                and sink.get("node.name")):
+            return sink["node.name"] + ".monitor"
+    return "auto"
+
+
+def main():
+    if not Path("/usr/bin/cava").is_file():
+        print("请先安装 CAVA：sudo apt-get install --no-install-recommends cava", file=sys.stderr)
+        return 1
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(Path(__file__).resolve().parent / "config")
+    try:
+        graph = json.loads(subprocess.check_output(["pw-dump"], timeout=5))
+        config["input"]["source"] = spotify_monitor(graph)
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"CAVA：无法读取播放设备，使用默认监听源：{error}", file=sys.stderr)
+
+    with tempfile.NamedTemporaryFile(mode="w", prefix="cava-", suffix=".conf",
+                                     dir=os.environ.get("XDG_RUNTIME_DIR")) as temporary:
+        config.write(temporary)
+        temporary.flush()
+        with fullscreen_terminal():
+            try:
+                return subprocess.call(["/usr/bin/cava", "-p", temporary.name, *sys.argv[1:]])
+            except KeyboardInterrupt:
+                return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -23,6 +23,9 @@ printf '%s\n' "==> 4/9 编译并安装 dwm、st、dmenu"
 printf '%s\n' "==> 5/9 编译并安装 Picom"
 "$repo_dir/scripts/install-picom.sh"
 
+# 视频动态壁纸所需的轻量 X11 窗口包装器。
+"$repo_dir/scripts/install-xwinwrap.sh"
+
 printf '%s\n' "==> 6/9 安装固定版本 OMZ"
 "$repo_dir/scripts/install-omz.sh"
 

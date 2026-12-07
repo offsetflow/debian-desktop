@@ -15,6 +15,7 @@ state_dir="$tmp_dir/state"
 command_log="$tmp_dir/commands.log"
 selected_wallpaper="$repo_dir/wallpapers/wallhaven-o5zmwm_1920x1080.png"
 mkdir -p "$stub_dir"
+export XDG_RUNTIME_DIR="$tmp_dir/runtime"
 
 cat >"$stub_dir/feh" <<'EOF'
 #!/bin/sh

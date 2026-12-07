@@ -1082,10 +1082,10 @@ getclientlabel(Client *c, char *label, size_t size)
 				break;
 			}
 		if (!label[0] && fallback && fallback[0])
-			snprintf(label, size, "  ▪ %.36s  ", fallback);
+			snprintf(label, size, "   %.36s  ", fallback);
 	}
 	if (!label[0])
-		snprintf(label, size, "  ▪ App  ");
+		snprintf(label, size, "   App  ");
 	if (ch.res_class)
 		XFree(ch.res_class);
 	if (ch.res_name)

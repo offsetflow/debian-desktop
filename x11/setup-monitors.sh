@@ -2,7 +2,7 @@
 
 set -eu
 
-position=${1:-left}
+position=${1:-right}
 
 case "$position" in
     left|right) ;;
