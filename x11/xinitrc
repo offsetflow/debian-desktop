@@ -4,13 +4,8 @@
 monitor_position=${1:-right}
 "$HOME/workspace/personal/debian-desktop/x11/setup-monitors.sh" "$monitor_position" || exit $?
 
-# 启动 X11 会话前先确保本机代理可用。
-# start.sh 自己会处理“已在运行”的情况；如果代理临时失败，也不阻塞桌面启动。
-if [ -x "$HOME/workspace/personal/debian-desktop/mihomo/start.sh" ]; then
-    "$HOME/workspace/personal/debian-desktop/mihomo/start.sh" >/dev/null 2>&1 || true
-fi
-
-# 让 dwm 及其启动的应用默认使用本机 mihomo 代理。
+# 本机代理由 FlClash 管理；会话启动时不自动拉起旧 Mihomo。
+# 让 dwm 及其启动的应用使用现有的本机代理端口。
 export http_proxy="http://127.0.0.1:7890"
 export https_proxy="http://127.0.0.1:7890"
 export HTTP_PROXY="http://127.0.0.1:7890"
@@ -52,6 +47,9 @@ if command -v fcitx5 >/dev/null 2>&1; then
     fcitx5 -rd >/dev/null 2>&1 || true
 fi
 
+# 先启用用户启动入口，让常驻 Flameshot 和后续应用都能按屏幕选择缩放。
+export PATH="$HOME/.local/bin:$PATH"
+
 # 常驻 Flameshot，使 PrintScreen 截图写入 X11 剪贴板后能够继续粘贴。
 if command -v flameshot >/dev/null 2>&1; then
     flameshot >/dev/null 2>&1 &
@@ -60,8 +58,7 @@ fi
 # 设置桌面壁纸。脚本执行完成后 feh 不需要常驻。
 "$HOME/workspace/personal/debian-desktop/wallpapers/set-wallpaper.sh"
 
-# 启动 Picom 合成器，提供透明、模糊、阴影和窗口动画效果。
-# launch.sh 会先结束旧进程，避免重复启动多个 Picom 实例。
+# 由新版 dwm 直接向 Lumen 发布窗口状态，显示器位置可随登录参数变化。
 "$HOME/workspace/personal/debian-desktop/picom/launch.sh"
 
 # 启动轻量通知守护进程；自定义通知中心从 Dunst 的内存历史读取通知。
@@ -73,11 +70,21 @@ fi
 # 进程真正取得输入控制后再允许挂起，避免唤醒时短暂露出桌面。
 if command -v xss-lock >/dev/null 2>&1 && [ -x "$HOME/.local/bin/lock-screen" ]; then
     xss-lock --transfer-sleep-lock -- "$HOME/.local/bin/lock-screen" >/dev/null 2>&1 &
+    # 先接入锁屏再异步准备模糊壁纸，避免阻塞登录和挂起。
+    "$HOME/.local/bin/lock-screen" --prepare >/dev/null 2>&1 &
 fi
 
 # 用户自行提供 Xresources 时才载入；仓库不维护空置的 Xresources。
 if [ -r "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1; then
     xrdb -merge "$HOME/.Xresources"
+fi
+
+# 只在物理插拔时重选显示模式和主屏顶栏。事件监听随 X11 会话一起结束。
+watcher="$HOME/workspace/personal/debian-desktop/x11/display-events.py"
+if [ -x "$watcher" ]; then
+    mkdir -p "${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop"
+    "$watcher" "$monitor_position" </dev/null \
+        >"${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop/displays.log" 2>&1 &
 fi
 
 # 由 startx 启动 dwm。

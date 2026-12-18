@@ -1,18 +1,8 @@
 #!/bin/sh
-
-CONFIG="$HOME/workspace/personal/debian-desktop/picom/picom.conf"
-LOG="$HOME/.cache/picom/picom.log"
-PICOM_BIN=${PICOM_BIN:-"$HOME/.local/bin/picom"}
-
-# Avoid duplicate compositor instances when X is restarted.
-pkill -x picom >/dev/null 2>&1 || true
-
-# Wait for the previous compositor to release the X11 selection.
-count=0
-while pgrep -x picom >/dev/null 2>&1 && [ "$count" -lt 30 ]; do
-    sleep 0.1
-    count=$((count + 1))
-done
-
-mkdir -p "$(dirname "$LOG")"
-"$PICOM_BIN" --config "$CONFIG" >"$LOG" 2>&1 &
+# X11 会话只启动一次 Lumen。选择权由 X Server 仲裁，不向其他显示发送信号。
+set -eu
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+logdir=${XDG_CACHE_HOME:-"$HOME/.cache"}/picom
+mkdir -p "$logdir"
+"$HOME/.local/bin/lumen-dwm-compositor" --config "$dir/picom.conf" \
+    >"$logdir/picom.log" 2>&1 &

@@ -10,25 +10,26 @@
     notification_limit = 4
 
     progress_bar = true
-    progress_bar_height = 5
+    progress_bar_height = 4
     progress_bar_frame_width = 0
     progress_bar_min_width = 100
     progress_bar_max_width = 260
     progress_bar_corner_radius = 2
+    progress_bar_horizontal_alignment = center
 
     indicate_hidden = true
     transparency = 0
     separator_height = 0
     padding = 10
-    horizontal_padding = 13
+    horizontal_padding = 16
     text_icon_padding = 9
     frame_width = 1
-    frame_color = "#FFFFFF30"
+    frame_color = "#A6CBFF46"
     gap_size = 7
     separator_color = frame
     sort = update
 
-    font = Noto Sans CJK SC 8
+    font = Noto Sans CJK SC 9
     line_height = 1
     markup = full
     format = "<b>%s</b>\n%b"
@@ -51,7 +52,7 @@
     sticky_history = false
     history_length = 50
 
-    dmenu = /usr/bin/dmenu -p dunst:
+    dmenu = dmenu -p dunst:
     browser = /usr/bin/xdg-open
     title = Dunst
     class = Dunst
@@ -63,17 +64,17 @@
     mouse_right_click = close_current
 
 [urgency_low]
-    background = "#11141ED9"
+    background = "#122135DB"
     foreground = "#AEB4C4"
     frame_color = "#FFFFFF24"
-    highlight = "#65DDB2"
+    highlight = "#69BDFF"
     timeout = 4
 
 [urgency_normal]
-    background = "#11141ED9"
+    background = "#122135DB"
     foreground = "#F4F5F8"
-    frame_color = "#FFFFFF30"
-    highlight = "#8F63FF"
+    frame_color = "#A6CBFF46"
+    highlight = "#0A84FF"
     timeout = 6
 
 [urgency_critical]
@@ -82,3 +83,10 @@
     frame_color = "#FF6EA8"
     highlight = "#FF6EA8"
     timeout = 0
+
+[lumen-controls]
+    appname = "LumenControl"
+    history_ignore = yes
+    timeout = 1
+    format = "<b>%s</b>"
+    highlight = "#0A84FF"

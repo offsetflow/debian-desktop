@@ -1,0 +1,163 @@
+#!/usr/bin/python3
+"""Single event loop owned by the primary Polybar, never a login service."""
+import os
+import traceback
+
+os.environ['GDK_BACKEND'] = 'x11'
+os.environ['GDK_SCALE'] = '1'
+os.environ.setdefault('NO_AT_BRIDGE','1')
+
+from gi.repository import Gio, GLib
+from bridge import Panel, bar_id, CLIENTS
+from drag import Drag
+from music import Player
+from spectrum import Spectrum, PLAYER, PATH
+from workspaces import Preview
+
+NOTE = '  %{F#8dccff}%{F-}  '
+
+
+class Desktop(Spectrum):
+    def __init__(self):
+        super().__init__()
+        self.panel = None
+        self.dirty = None
+        self.tries = 0
+        self.clients = set()
+        self.blocked = set()
+
+    def attach(self):
+        wid = bar_id(os.environ['MONITOR'])
+        self.tries += 1
+        if not wid and self.tries<30:
+            return True
+        try:
+            self.panel = Panel(wid)
+            self.panel.drain = self.drain
+            self.peek = Preview(self.panel)
+            self.drag = Drag(self.panel)
+            self.music = Player(self.panel,self.bus)
+            if not self.panel.lib.panel_grab():
+                raise RuntimeError('Alt+Shift+Button1 is already reserved')
+            GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
+                              GLib.IO_IN|GLib.IO_ERR|GLib.IO_HUP,self.receive)
+            self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
+                                      Gio.DBusSignalFlags.NONE,self.changed)
+            self.refresh_windows()
+            self.panel.lib.panel_ready(os.getpid())
+        except Exception:
+            traceback.print_exc()
+            self.loop.quit()
+        return False
+
+    def show(self,line):
+        super().show(line or NOTE)
+
+    def refresh(self):
+        super().refresh()
+        if self.panel:
+            self.music.update(self.player)
+        return False
+
+    def changed(self,bus,sender,path,interface,signal,params):
+        if self.panel and self.music.get_visible():
+            if signal=='Seeked' or (signal=='PropertiesChanged' and
+                    any(k in params.unpack()[1] for k in ('Metadata','Position','Rate','CanSeek'))):
+                self.music.update(self.player)
+        if signal!='Seeked':
+            super().changed(bus,sender,path,interface,signal,params)
+
+    def refresh_windows(self):
+        self.dirty = None
+        self.clients = set(self.panel.numbers(CLIENTS))
+        if self.drag.source and self.drag.frames!=self.panel.visible(self.clients,tiled=True):
+            self.drag.cancel()
+        old = self.peek.current
+        self.peek.refresh(self.clients)
+        if old != self.peek.current:
+            self.music.dismiss()
+            self.drag.cancel()
+        # XCB can queue a notification while waiting for a property reply.
+        return self.drain()
+
+    def drain(self):
+        self.receive()
+        return False
+
+    def schedule(self):
+        if not self.dirty:
+            self.dirty = GLib.timeout_add(60,self.refresh_windows)
+
+    def dismiss(self):
+        self.peek.dismiss()
+        self.music.dismiss()
+        self.drag.cancel()
+
+    def handle(self,kind,e):
+        if kind=='B':
+            self.drag.begin(e,not self.blocked)
+            self.peek.dismiss()
+            self.music.dismiss()
+        elif kind=='T':
+            self.drag.move(e.x,e.y)
+        elif kind=='D':
+            self.drag.release(e.x,e.y)
+        elif kind=='E':
+            self.dismiss()
+        elif kind=='P' and not self.blocked and not self.drag.source:
+            self.peek.dismiss()
+            if self.music.get_visible():
+                self.music.dismiss()
+            else:
+                self.music.show_player(self.player)
+        elif kind=='H' and not self.blocked and not self.drag.source:
+            if not self.music.get_visible():
+                self.peek.hover(e.x,e.y)
+        elif kind=='L':
+            self.peek.disarm()
+            if not self.peek.get_visible():
+                self.peek.spans = {}
+        elif kind=='M':
+            if self.panel.wm_class(e.win) in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
+                self.blocked.add(e.win)
+                self.dismiss()
+            self.schedule()
+        elif kind=='U':
+            self.blocked.discard(e.win)
+            if e.win in self.drag.frames:
+                self.drag.cancel()
+            if e.win in self.clients:
+                self.schedule()
+        elif kind=='R' or (kind=='C' and e.win in self.clients):
+            self.schedule()
+
+    def receive(self,fd=None,condition=0):
+        try:
+            if condition & (GLib.IO_ERR|GLib.IO_HUP):
+                self.loop.quit()
+                return False
+            while True:
+                kind,e = self.panel.next()
+                if not kind:
+                    return True
+                if kind=='Q':
+                    self.loop.quit()
+                    return False
+                self.handle(kind,e)
+        except Exception:
+            # Dropping the XCB connection also releases pending passive grabs.
+            traceback.print_exc()
+            self.loop.quit()
+            return False
+
+    def run(self):
+        GLib.timeout_add(50,self.attach)
+        try:
+            super().run()
+        finally:
+            if self.panel:
+                self.panel.lib.panel_close()
+
+
+if __name__=='__main__':
+    Desktop().run()

@@ -39,10 +39,10 @@ run_installer
 
 expected_prefix="$test_home/.local"
 grep -Fqx \
-    "meson setup $build_dir $repo_dir/picom --prefix $expected_prefix --buildtype release" \
+    "meson setup $build_dir $repo_dir/picom --prefix $expected_prefix --buildtype release --wrap-mode=nodownload" \
     "$command_log"
 grep -Fqx \
-    "meson setup $build_dir $repo_dir/picom --prefix $expected_prefix --buildtype release --reconfigure" \
+    "meson setup $build_dir $repo_dir/picom --prefix $expected_prefix --buildtype release --wrap-mode=nodownload --reconfigure" \
     "$command_log"
 
 if [[ $(grep -Fxc "meson compile -C $build_dir" "$command_log") -ne 2 ]]; then

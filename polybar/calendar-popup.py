@@ -20,6 +20,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 WINDOW_WIDTH = 382
 WINDOW_HEIGHT = 480
+SCALE = 1.5 if os.environ.get("DESKTOP_SCALE") == "1.5" else 1
+PIXEL_WIDTH, PIXEL_HEIGHT = round(WINDOW_WIDTH * SCALE), round(WINDOW_HEIGHT * SCALE)
 GRID_LEFT = 20
 GRID_TOP = 218
 GRID_WIDTH = 342
@@ -28,9 +30,9 @@ ROW_HEIGHT = 38
 
 WHITE = (0.96, 0.96, 1.00, 1.00)
 TEXT = (0.86, 0.87, 0.93, 1.00)
-MUTED = (0.53, 0.55, 0.66, 1.00)
+MUTED = (0.67, 0.74, 0.82, 1.00)
 FAINT = (0.35, 0.36, 0.44, 1.00)
-PURPLE = (0.56, 0.39, 1.00, 1.00)
+BLUE = (0.04, 0.48, 0.92, 1.00)
 PINK = (1.00, 0.43, 0.68, 1.00)
 
 
@@ -95,7 +97,7 @@ class CalendarPopup(Gtk.Window):
             warnings.simplefilter("ignore", DeprecationWarning)
             self.set_wmclass("desktop-calendar", "DesktopCalendar")
         self.set_name("desktop-calendar")
-        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.set_default_size(PIXEL_WIDTH, PIXEL_HEIGHT)
         self.set_resizable(False)
         self.set_decorated(False)
         self.set_keep_above(True)
@@ -110,7 +112,7 @@ class CalendarPopup(Gtk.Window):
             self.set_visual(visual)
 
         self.area = Gtk.DrawingArea()
-        self.area.set_size_request(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.area.set_size_request(PIXEL_WIDTH, PIXEL_HEIGHT)
         self.area.set_can_focus(True)
         self.area.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK
@@ -147,6 +149,7 @@ class CalendarPopup(Gtk.Window):
         return [day for week in weeks[:6] for day in week]
 
     def on_draw(self, _widget, cr):
+        cr.scale(SCALE, SCALE)
         now = datetime.now()
         display_date = self.selected
         date_status = "今天" if display_date == self.today else "已选择"
@@ -157,7 +160,7 @@ class CalendarPopup(Gtk.Window):
         cr.set_operator(2)
 
         rounded_rectangle(cr, 0.5, 0.5, WINDOW_WIDTH - 1, WINDOW_HEIGHT - 1, 18)
-        cr.set_source_rgba(0.045, 0.048, 0.078, 0.78)
+        cr.set_source_rgba(0.064, 0.114, 0.178, 0.84)
         cr.fill_preserve()
         cr.set_line_width(1.2)
         cr.set_source_rgba(1, 1, 1, 0.22)
@@ -168,10 +171,10 @@ class CalendarPopup(Gtk.Window):
         cr.set_source_rgba(1, 1, 1, 0.025)
         cr.fill()
         cr.arc(WINDOW_WIDTH - 22, 12, 92, 0, 6.2832)
-        cr.set_source_rgba(0.52, 0.31, 1.0, 0.12)
+        cr.set_source_rgba(0.04, 0.52, 1.0, 0.15)
         cr.fill()
         cr.arc(10, WINDOW_HEIGHT - 8, 78, 0, 6.2832)
-        cr.set_source_rgba(1.0, 0.28, 0.62, 0.075)
+        cr.set_source_rgba(0.26, 0.73, 1.0, 0.08)
         cr.fill()
 
         draw_text(cr, "万 年 历", 24, 21, 10, MUTED, Pango.Weight.BOLD)
@@ -252,18 +255,18 @@ class CalendarPopup(Gtk.Window):
             if is_today:
                 cr.new_path()
                 cr.arc(center_x, center_y, 19, 0, 6.2832)
-                cr.set_source_rgba(0.56, 0.39, 1.0, 0.16)
+                cr.set_source_rgba(0.04, 0.52, 1.0, 0.20)
                 cr.fill()
                 cr.new_path()
                 cr.arc(center_x, center_y, 15.5, 0, 6.2832)
-                set_source(cr, PURPLE)
+                set_source(cr, BLUE)
                 cr.fill()
             elif is_selected:
                 cr.new_path()
                 cr.arc(center_x, center_y, 15.5, 0, 6.2832)
                 cr.set_source_rgba(1, 1, 1, 0.08)
                 cr.fill_preserve()
-                cr.set_source_rgba(*PURPLE[:3], 0.75)
+                cr.set_source_rgba(*BLUE[:3], 0.75)
                 cr.set_line_width(1.2)
                 cr.stroke()
 
@@ -324,21 +327,21 @@ class CalendarPopup(Gtk.Window):
         if event.button != 1:
             return False
 
-        if event.y < 130:
+        if (event.y / SCALE) < 130:
             self.reset_to_today()
             return True
-        if 140 <= event.y <= 180 and event.x <= 54:
+        if 140 <= (event.y / SCALE) <= 180 and (event.x / SCALE) <= 54:
             self.change_month(-1)
             return True
-        if 140 <= event.y <= 180 and event.x >= WINDOW_WIDTH - 54:
+        if 140 <= (event.y / SCALE) <= 180 and (event.x / SCALE) >= WINDOW_WIDTH - 54:
             self.change_month(1)
             return True
-        if 140 <= event.y <= 180:
+        if 140 <= (event.y / SCALE) <= 180:
             self.reset_to_today()
             return True
 
-        row = int((event.y - GRID_TOP) // ROW_HEIGHT)
-        column = int((event.x - GRID_LEFT) // CELL_WIDTH)
+        row = int(((event.y / SCALE) - GRID_TOP) // ROW_HEIGHT)
+        column = int(((event.x / SCALE) - GRID_LEFT) // CELL_WIDTH)
         if 0 <= row < 6 and 0 <= column < 7 and self.cell_dates:
             selected = self.cell_dates[row * 7 + column]
             self.selected = selected
@@ -384,15 +387,15 @@ class CalendarPopup(Gtk.Window):
         monitor = display.get_monitor_at_point(pointer_x, pointer_y)
         geometry = monitor.get_geometry()
 
-        x = int(pointer_x - WINDOW_WIDTH / 2)
-        x = max(geometry.x + 8, min(x, geometry.x + geometry.width - WINDOW_WIDTH - 8))
+        x = int(pointer_x - PIXEL_WIDTH / 2)
+        x = max(geometry.x + 8, min(x, geometry.x + geometry.width - PIXEL_WIDTH - 8))
 
         if pointer_y <= geometry.y + 80:
-            y = geometry.y + 42
+            y = geometry.y + round(42 * SCALE)
         else:
             y = pointer_y + 12
-        if y + WINDOW_HEIGHT > geometry.y + geometry.height - 8:
-            y = max(geometry.y + 8, pointer_y - WINDOW_HEIGHT - 12)
+        if y + PIXEL_HEIGHT > geometry.y + geometry.height - 8:
+            y = max(geometry.y + 8, pointer_y - PIXEL_HEIGHT - 12)
 
         self.move(x, int(y))
         self.area.grab_focus()

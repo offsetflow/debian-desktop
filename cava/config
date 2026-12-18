@@ -19,17 +19,17 @@ channels = stereo
 show_idle_bar_heads = 0
 
 [color]
-background = '#1e1e2e'
+background = '#26313b'
 gradient = 1
 gradient_count = 8
-gradient_color_1 = '#94e2d5'
-gradient_color_2 = '#89dceb'
-gradient_color_3 = '#74c7ec'
-gradient_color_4 = '#89b4fa'
-gradient_color_5 = '#cba6f7'
-gradient_color_6 = '#f5c2e7'
-gradient_color_7 = '#eba0ac'
-gradient_color_8 = '#f38ba8'
+gradient_color_1 = '#0a84ff'
+gradient_color_2 = '#2294ff'
+gradient_color_3 = '#369fff'
+gradient_color_4 = '#4baeff'
+gradient_color_5 = '#63bfff'
+gradient_color_6 = '#7dd1ff'
+gradient_color_7 = '#94defa'
+gradient_color_8 = '#a6efff'
 
 [smoothing]
 noise_reduction = 45

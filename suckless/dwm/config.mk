@@ -4,9 +4,6 @@ VERSION = 6.8
 # Customize below to fit your system
 
 # paths
-PREFIX = /usr/local
-MANPREFIX = ${PREFIX}/share/man
-
 X11INC = /usr/X11R6/include
 X11LIB = /usr/X11R6/lib
 
@@ -22,8 +19,9 @@ FREETYPEINC = /usr/include/freetype2
 #MANPREFIX = ${PREFIX}/man
 
 # includes and libs
-INCS = -I${X11INC} -I${FREETYPEINC}
-LIBS = -L${X11LIB} -lX11 -lXrender ${XINERAMALIBS} ${FREETYPELIBS}
+LUMEN_INCLUDE = ../../picom/vendor/lumen/include
+INCS = -I${LUMEN_INCLUDE} -I${X11INC} -I${FREETYPEINC}
+LIBS = -L${X11LIB} -lX11 -lXrender -lX11-xcb -lxcb-composite -lxcb ${XINERAMALIBS} ${FREETYPELIBS}
 
 # flags
 CPPFLAGS = -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_XOPEN_SOURCE=700L -DVERSION=\"${VERSION}\" ${XINERAMAFLAGS}

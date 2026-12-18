@@ -22,6 +22,10 @@ assert_link() {
 }
 
 assert_link "$test_home/.xinitrc" "$repo_dir/x11/xinitrc"
+assert_link "$test_home/.local/bin/dwm-left" "$repo_dir/x11/start-dwm.sh"
+assert_link "$test_home/.local/bin/dwm-right" "$repo_dir/x11/start-dwm.sh"
+assert_link "$test_home/.local/bin/cava-music" "$repo_dir/cava/start"
+assert_link "$test_home/.config/cava/config" "$repo_dir/cava/config"
 assert_link "$test_home/.config/picom/picom.conf" "$repo_dir/picom/picom.conf"
 assert_link "$test_home/.config/polybar/config.ini" "$repo_dir/polybar/config.ini"
 assert_link "$test_home/.config/dunst/dunstrc" "$repo_dir/dunst/dunstrc"
@@ -35,6 +39,16 @@ assert_link "$test_home/.local/bin/update-system" "$repo_dir/scripts/update-syst
 
 # A second run must leave already-correct links untouched.
 HOME="$test_home" "$repo_dir/scripts/deploy.sh"
+
+# Desktop-only deployment leaves unrelated settings alone.
+desktop_home="$test_home/desktop"
+mkdir -p "$desktop_home/.config"
+printf 'custom\n' >"$desktop_home/.config/mimeapps.list"
+HOME="$desktop_home" "$repo_dir/scripts/deploy.sh" --desktop
+HOME="$desktop_home" "$repo_dir/scripts/deploy.sh" --desktop
+assert_link "$desktop_home/.local/bin/lock-screen" "$repo_dir/lockscreen/lock.sh"
+assert_link "$desktop_home/.local/bin/cava-music" "$repo_dir/cava/start"
+[[ $(cat "$desktop_home/.config/mimeapps.list") == custom && ! -e "$desktop_home/.zshrc" ]]
 
 # The exact repository-generated legacy entry must migrate to the managed link.
 legacy_home=$(mktemp -d)

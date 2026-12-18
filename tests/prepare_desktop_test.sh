@@ -50,6 +50,8 @@ for package_name in \
     x11-utils \
     dbus-x11 \
     libx11-dev \
+    libxcb-sync-dev \
+    librsvg2-2 \
     polybar \
     dunst \
     gsimplecal \

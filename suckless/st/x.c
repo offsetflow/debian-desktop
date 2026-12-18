@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <libgen.h>
 #include <X11/Xatom.h>
+#include <picom/dwm-motion.h>
 #include <X11/Xlib.h>
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
@@ -208,10 +209,6 @@ static void (*handler[LASTEvent])(XEvent *) = {
  */
 /*	[SelectionClear] = selclear_, */
 	[SelectionNotify] = selnotify,
-/*
- * PropertyNotify is only turned on when there is some INCR transfer happening
- * for the selection retrieval.
- */
 	[PropertyNotify] = propnotify,
 	[SelectionRequest] = selrequest,
 };
@@ -243,6 +240,8 @@ static int frccap = 0;
 static char *usedfont = NULL;
 static double usedfontsize = 0;
 static double defaultfontsize = 0;
+static int hidpi, basepadding;
+static Atom motionatom, incrproperty;
 
 static char *opt_class = NULL;
 static char **opt_cmd  = NULL;
@@ -318,7 +317,7 @@ zoomreset(const Arg *arg)
 	Arg larg;
 
 	if (defaultfontsize > 0) {
-		larg.f = defaultfontsize;
+		larg.f = defaultfontsize * (hidpi ? 2.0 : 1.0);
 		zoomabs(&larg);
 	}
 }
@@ -506,16 +505,49 @@ bpress(XEvent *e)
 	}
 }
 
+/* dwm reports the actual monitor, even for keyboard or off-tag moves.
+ * Preserve the user's zoom relative to the monitor's normal font size. */
+static int
+monitorfont(void)
+{
+	Atom type;
+	int fmt, next;
+	unsigned long count, remaining;
+	unsigned char *data = NULL;
+
+	if (opt_embed || XGetWindowProperty(xw.dpy, xw.win, motionatom, 0, DWM_WORDS,
+			False, XA_CARDINAL, &type, &fmt, &count, &remaining, &data) != Success)
+		return 0;
+	if (!data || type != XA_CARDINAL || fmt != 32 || count != DWM_WORDS) {
+		XFree(data);
+		return 0;
+	}
+	unsigned long *hint = (unsigned long *)data;
+	next = dwm_hidpi(hint[DWM_WIDTH], hint[DWM_HEIGHT]);
+	XFree(data);
+	if (next == hidpi)
+		return 0;
+	hidpi = next;
+	borderpx = hidpi ? 2 * basepadding : basepadding;
+	double px = usedfontsize * (hidpi ? 2.0 : 0.5);
+	xunloadfonts();
+	xloadfonts(usedfont, MAX(2, px));
+	return 1;
+}
+
 void
 propnotify(XEvent *e)
 {
-	XPropertyEvent *xpev;
-	Atom clipboard = XInternAtom(xw.dpy, "CLIPBOARD", 0);
-
-	xpev = &e->xproperty;
-	if (xpev->state == PropertyNewValue &&
-			(xpev->atom == XA_PRIMARY ||
-			 xpev->atom == clipboard)) {
+	XPropertyEvent *ev = &e->xproperty;
+	if (ev->state != PropertyNewValue)
+		return;
+	if (ev->atom == motionatom) {
+		if (monitorfont()) {
+			cresize(0, 0);
+			xhints();
+			redraw();
+		}
+	} else if (incrproperty != None && ev->atom == incrproperty) {
 		selnotify(e);
 	}
 }
@@ -548,28 +580,12 @@ selnotify(XEvent *e)
 			return;
 		}
 
-		if (e->type == PropertyNotify && nitems == 0 && rem == 0) {
-			/*
-			 * If there is some PropertyNotify with no data, then
-			 * this is the signal of the selection owner that all
-			 * data has been transferred. We won't need to receive
-			 * PropertyNotify events anymore.
-			 */
-			MODBIT(xw.attrs.event_mask, 0, PropertyChangeMask);
-			XChangeWindowAttributes(xw.dpy, xw.win, CWEventMask,
-					&xw.attrs);
-		}
+		/* We also receive WM properties, so only route active INCR chunks. */
+		if (e->type == PropertyNotify && nitems == 0 && rem == 0)
+			incrproperty = None;
 
 		if (type == incratom) {
-			/*
-			 * Activate the PropertyNotify events so we receive
-			 * when the selection owner does send us the next
-			 * chunk of data.
-			 */
-			MODBIT(xw.attrs.event_mask, 1, PropertyChangeMask);
-			XChangeWindowAttributes(xw.dpy, xw.win, CWEventMask,
-					&xw.attrs);
-
+			incrproperty = property;
 			/*
 			 * Deleting the property is the transfer start signal.
 			 */
@@ -1184,7 +1200,9 @@ xinit(int cols, int rows)
 	xw.attrs.background_pixel = dc.col[defaultbg].pixel;
 	xw.attrs.border_pixel = dc.col[defaultbg].pixel;
 	xw.attrs.bit_gravity = NorthWestGravity;
-	xw.attrs.event_mask = FocusChangeMask | KeyPressMask | KeyReleaseMask
+	motionatom = XInternAtom(xw.dpy, DWM_MOTION_ATOM, False);
+	basepadding = borderpx;
+	xw.attrs.event_mask = PropertyChangeMask | FocusChangeMask | KeyPressMask | KeyReleaseMask
 		| ExposureMask | VisibilityChangeMask | StructureNotifyMask
 		| ButtonMotionMask | ButtonPressMask | ButtonReleaseMask;
 	xw.attrs.colormap = xw.cmap;
@@ -1978,8 +1996,11 @@ run(void)
 		}
 	} while (ev.type != MapNotify);
 
+	monitorfont();
 	ttyfd = ttynew(opt_line, shell, opt_io, opt_cmd);
 	cresize(w, h);
+	if (hidpi)
+		xhints();
 
 	for (timeout = -1, drawing = 0, lastblink = (struct timespec){0};;) {
 		FD_ZERO(&rfd);

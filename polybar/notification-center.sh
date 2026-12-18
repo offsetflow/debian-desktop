@@ -5,8 +5,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 POPUP="$SCRIPT_DIR/notification-center.py"
 PYTHON_BIN=${PYTHON_BIN:-/usr/bin/python3}
 RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp}
-PID_FILE="$RUNTIME_DIR/debian-desktop-notification-center-$(id -u).pid"
-LOG_FILE="$RUNTIME_DIR/debian-desktop-notification-center-$(id -u).log"
+PID_FILE="$RUNTIME_DIR/dwm-lumen-notification-center-$(id -u).pid"
+LOG_FILE="$RUNTIME_DIR/dwm-lumen-notification-center-$(id -u).log"
 DUNSTCTL_BIN=${DUNSTCTL_BIN:-/usr/bin/dunstctl}
 
 toggle_running_popup() {

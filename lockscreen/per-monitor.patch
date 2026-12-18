@@ -1,0 +1,35 @@
+--- a/unlock_indicator.c
++++ b/unlock_indicator.c
+@@ -1042,10 +1042,18 @@
+             draw_data.greeter_text.x = 0;
+             draw_data.greeter_text.y = 0;
+
+-            width = xr_resolutions[current_screen].width / scaling_factor;
+-            height = xr_resolutions[current_screen].height / scaling_factor;
+-            screen_x = xr_resolutions[current_screen].x / scaling_factor;
+-            screen_y = xr_resolutions[current_screen].y / scaling_factor;
++            /* This changes only the Cairo drawing coordinates for this head. */
++            const int pw = xr_resolutions[current_screen].width;
++            const int ph = xr_resolutions[current_screen].height;
++            const double zoom = ((pw >= 3840 && ph >= 2160) ||
++                                 (ph >= 3840 && pw >= 2160)) ? 1.5 : 1.0;
++            const double screen_scale = scaling_factor * zoom;
++            cairo_save(ctx);
++            cairo_scale(ctx, zoom, zoom);
++            width = pw / screen_scale;
++            height = ph / screen_scale;
++            screen_x = xr_resolutions[current_screen].x / screen_scale;
++            screen_y = xr_resolutions[current_screen].y / screen_scale;
+             draw_data.screen_x = screen_x;
+             draw_data.screen_y = screen_y;
+             draw_data.indicator_x = te_eval(te_ind_x_expr);
+@@ -1107,8 +1115,8 @@
+             DEBUG("Layout at %fx%f on screen %d\n", draw_data.keylayout_text.x, draw_data.keylayout_text.y, current_screen + 1);
+             DEBUG("Status at %fx%f on screen %d\n", draw_data.status_text.x, draw_data.status_text.y, current_screen + 1);
+             DEBUG("Mod at %fx%f on screen %d\n", draw_data.mod_text.x, draw_data.mod_text.y, current_screen + 1);
+-            // scale_draw_data(&draw_data, scaling_factor);
+             draw_elements(ctx, &draw_data);
++            cairo_restore(ctx);
+         }
+     } else {
+         /* We have no information about the screen sizes/positions, so we just

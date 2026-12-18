@@ -28,7 +28,7 @@ grep -Fq 'date_status = "今天" if display_date == self.today else "已选择"'
     || fail "calendar header should distinguish today from another selection"
 sed -n '/elif is_selected:/,+3p' "$popup" | grep -Fq 'cr.new_path()' \
     || fail "selected-day outline should start a fresh Cairo path"
-grep -Fq 'cr.set_source_rgba(0.045, 0.048, 0.078, 0.78)' "$popup" \
+grep -Fq 'cr.set_source_rgba(0.064, 0.114, 0.178, 0.84)' "$popup" \
     || fail "calendar card should keep a translucent glass background"
 grep -Fq 'grep -aFq "$POPUP" "/proc/$popup_pid/cmdline"' "$toggle" \
     || fail "toggle helper should validate a stored process before stopping it"

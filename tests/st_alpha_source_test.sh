@@ -28,4 +28,6 @@ printf '%s\n' "$unfocused" | grep -q 'opacity = 0.95;'
 st_rule=$(sed -n '/match = "class_g ?= '\''st'\''"/,/}/p' "$PICOM_CONF")
 printf '%s\n' "$st_rule" | grep -q 'opacity = 1.0;'
 printf '%s\n' "$st_rule" | grep -q 'blur-background = true;'
-printf '%s\n' "$st_rule" | grep -q 'blur-opacity = 1.0;'
+grep -Fq '.glass_fade = w->dwm.glass && layer->options.blur_background' \
+    "$(dirname "$PICOM_CONF")/vendor/lumen/src/renderer/command_builder.c"
+grep -Fq 'borderpx = 8;' "$ST_DIR/config.def.h"

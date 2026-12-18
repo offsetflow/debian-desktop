@@ -8,6 +8,7 @@ trap 'rm -rf "$tmp_dir"' EXIT
 test_home="$tmp_dir/home"
 stub_dir="$tmp_dir/bin"
 mkdir -p "$test_home/.config/picom" \
+    "$test_home/.config/cava" \
     "$test_home/.config/polybar" \
     "$test_home/.config/dunst" \
     "$test_home/.config/gsimplecal" \
@@ -18,14 +19,15 @@ mkdir -p "$test_home/.config/picom" \
     "$stub_dir"
 
 for command_name in \
+    lumen-dwm-compositor cava dunstify xprop xwininfo xrandr xev polybar-msg \
     dwm st dmenu picom polybar dunst dunstctl gsimplecal python3 startx fcitx5 pipewire wireplumber \
     flameshot feh ffmpeg mpv flock systemd-run i3lock-color xss-lock nsxiv thunar zsh fzf fd rg nvim lua fdfind
 do
     printf '#!/bin/sh\nexit 0\n' >"$stub_dir/$command_name"
     chmod +x "$stub_dir/$command_name"
 done
-printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/picom"
-chmod +x "$test_home/.local/bin/picom"
+ln -s "$stub_dir/lumen-dwm-compositor" "$test_home/.local/bin/lumen-dwm-compositor"
+ln -s lumen-dwm-compositor "$test_home/.local/bin/picom"
 printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/mise"
 chmod +x "$test_home/.local/bin/mise"
 printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/xwinwrap"
@@ -49,6 +51,10 @@ ln -s "$repo_dir/neovim/init.lua" "$test_home/.config/nvim/init.lua"
 ln -s "$repo_dir/x11/mimeapps.list" "$test_home/.config/mimeapps.list"
 ln -s "$repo_dir/shell/zshrc" "$test_home/.zshrc"
 ln -s "$repo_dir/lockscreen/lock.sh" "$test_home/.local/bin/lock-screen"
+ln -s "$repo_dir/cava/start" "$test_home/.local/bin/cava-music"
+ln -s "$repo_dir/cava/config" "$test_home/.config/cava/config"
+ln -s "$repo_dir/x11/start-dwm.sh" "$test_home/.local/bin/dwm-right"
+ln -s "$repo_dir/x11/start-dwm.sh" "$test_home/.local/bin/dwm-left"
 ln -s "$stub_dir/fdfind" "$test_home/.local/bin/fd"
 
 omz_dir="$test_home/.local/share/omz"

@@ -17,7 +17,8 @@ if ! command -v xrandr >/dev/null 2>&1; then
     exit 1
 fi
 
-connected_outputs=$(xrandr --query | awk '$2 == "connected" { print $1 }')
+snapshot=$(xrandr --query)
+connected_outputs=$(printf '%s\n' "$snapshot" | awk '$2 == "connected" { print $1 }')
 internal_output=
 external_output=
 
@@ -56,19 +57,27 @@ for output in $connected_outputs; do
 done
 
 if [ -z "$external_output" ]; then
-    xrandr --output "$internal_output" --primary --auto
+    xrandr --auto --output "$internal_output" --primary --auto --pos 0x0
     exit 0
 fi
 
-case "$position" in
-    left)
-        xrandr \
-            --output "$external_output" --primary --auto --left-of "$internal_output" \
-            --output "$internal_output" --auto
-        ;;
-    right)
-        xrandr \
-            --output "$external_output" --primary --auto --right-of "$internal_output" \
-            --output "$internal_output" --auto
+# On the VX2479 the preferred 60.00 Hz timing can produce a black screen.
+# Select the independently verified CTA timing only if HDMI advertises it.
+set -- --auto
+case "$external_output" in
+    HDMI-*)
+        if printf '%s\n' "$snapshot" | awk -v output="$external_output" '
+            /^[^[:space:]]/ { selected = ($1 == output && $2 == "connected") }
+            selected && $1 == "3840x2160" {
+                for (i = 2; i <= NF; i++)
+                    if ($i ~ /^59[.]94[*+]*$/) found = 1
+            }
+            END { exit !found }
+        '; then
+            set -- --mode 3840x2160 --rate 59.94
+        fi
         ;;
 esac
+
+xrandr --output "$external_output" --primary "$@" "--$position-of" "$internal_output" \
+       --output "$internal_output" --auto

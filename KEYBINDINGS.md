@@ -12,7 +12,8 @@
 | `Alt + Shift + P` | 选择 Mihomo 策略组和节点 |
 | `Alt + Shift + W` | 预览并选择桌面壁纸 |
 | `Alt + Shift + C` | 关闭当前窗口 |
-| `Alt + Shift + Q` | 退出 dwm |
+| `Alt + Shift + L` | 锁定所有显示器，使用当前账户密码解锁 |
+| `Alt + Shift + Q` | 结束 X11 会话，会关闭桌面应用，请先保存 |
 | `Alt + B` | 显示或隐藏 Polybar |
 
 ## 窗口操作
@@ -48,15 +49,15 @@
 | `Alt + Ctrl + =` | 所有间距增加 2px |
 | `Alt + Ctrl + -` | 所有间距减少 2px |
 
-默认内外间距都是 `10px`。只有一个平铺窗口时，Smart Gaps 会取消外边距。
+默认主区宽度为 55%，内外间距都是 `5px`，聚焦边框为 `3px`。只有一个平铺窗口时，Smart Gaps 会取消外边距。
 
 ## Overview 窗口总览
 
 | 快捷键 | 功能 |
 |---|---|
 | `Alt + A` | 打开当前显示器所有标签的窗口总览 |
-| `Alt + Tab` | 在预览窗口之间轮换 |
-| `Alt + A` | 选择当前预览并退出 |
+| `Tab` / `Shift + Tab` / 方向键 | 在预览窗口之间轮换 |
+| `Enter` 或 `Alt + A` | 选择当前预览并退出 |
 | `鼠标悬停` | 选择预览窗口 |
 | `鼠标左键` | 打开选中的预览窗口 |
 | `Esc` | 取消并退出 Overview |
@@ -77,7 +78,7 @@ Overview 只显示当前显示器上的窗口，不混入另一块显示器。
 | `Alt + Shift + 0` | 让当前窗口出现在所有标签 |
 | `Alt + Tab` | 返回上一个标签视图 |
 
-Polybar 上也可以点击工作区进行切换。
+主屏顶栏悬停约 230 毫秒可预览工作区，单击预览卡片即可切换。两块屏幕都可以点击各自的工作区。
 
 ## 多显示器
 
@@ -92,11 +93,16 @@ Polybar 上也可以点击工作区进行切换。
 
 | 操作 | 功能 |
 |---|---|
+| `Alt + Shift + 左键拖动` | 在主屏的平铺或网格窗口间换位，预览落点后松开，`Esc` 取消 |
 | `Alt + 左键拖动窗口` | 移动窗口 |
 | `Alt + 右键拖动窗口` | 调整窗口大小 |
 | `Alt + 中键点击窗口` | 切换平铺/浮动状态 |
 
-Polybar 已替代 dwm 原生栏，因此原生栏专用的鼠标操作通常不会使用。
+## 顶栏与音乐
+
+- 点击主屏音符或 20 根频谱柱打开音乐卡片，可切歌、暂停和定位进度。鼠标移开后收起。
+- 点击中间的日期查看日历，点击右侧铃铛打开通知中心。
+- 在 st 中运行 `cava-music` 打开全屏频谱，`Ctrl+C` 退出。
 
 ## Neovim
 
@@ -166,18 +172,11 @@ Neovim 的 `<Leader>` 是空格键。下面用 `Space` 表示。
 
 ## 重新编译安装
 
-修改 `suckless/dwm/config.h` 或 `dwm.c` 后：
+修改 `suckless/dwm/config.def.h`、`dwm.c` 或相关头文件后，在仓库根目录运行下面的用户级安装脚本。
 
 ```bash
-cd ~/workspace/personal/debian-desktop
-make -C suckless/dwm clean
-make -C suckless/dwm
-sudo make -C suckless/dwm install
+./scripts/install-suckless.sh
+./scripts/check.sh --desktop
 ```
 
-退出并重新启动 dwm 后生效：
-
-```text
-Alt + Shift + Q
-startx
-```
+新开的 st 和 dmenu 会直接使用新版本。保存工作并正常退出 X11 后，运行 `startx`、`dwm-right` 或 `dwm-left` 进入新版 dwm。组件的安装顺序见[桌面维护说明](docs/desktop.md)。

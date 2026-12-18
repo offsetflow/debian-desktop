@@ -40,7 +40,15 @@ fi
 if ! git -C "$source_dir" cat-file -e "$version^{commit}" 2>/dev/null; then
     git -C "$source_dir" fetch --depth 1 origin "$version"
 fi
-git -C "$source_dir" checkout --detach "$version"
+# 在一次性构建目录中应用显示补丁，保持固定版本的源码缓存不变。
+mkdir -p "$HOME/.local/bin"
+scratch=$(mktemp -d "$HOME/.local/.lock-build.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+git -C "$source_dir" archive "$version" | tar -xf - -C "$scratch"
+source_dir="$scratch"
+if [[ "$version" == "$(cat "$repo_dir/lockscreen/i3lock-color-version")" ]]; then
+    git -C "$source_dir" apply "$repo_dir/lockscreen/per-monitor.patch"
+fi
 
 printf '%s\n' "==> 生成 i3lock-color 构建文件"
 (
@@ -64,7 +72,13 @@ printf '%s\n' "==> 编译 i3lock-color"
 make -C "$build_dir" -j"$jobs"
 
 printf '%s\n' "==> 安装 i3lock-color 到 $HOME/.local"
-make -C "$build_dir" install
+make -C "$build_dir" DESTDIR="$scratch/install" install
+prefix="$scratch/install$HOME/.local"
+mv -fT "$prefix/bin/i3lock-color" "$HOME/.local/bin/i3lock-color"
+if [[ -f "$prefix/share/man/man1/i3lock-color.1" ]]; then
+    mkdir -p "$HOME/.local/share/man/man1"
+    mv -fT "$prefix/share/man/man1/i3lock-color.1" "$HOME/.local/share/man/man1/i3lock-color.1"
+fi
 
 installed_bin="$HOME/.local/bin/i3lock-color"
 if [[ ! -x "$installed_bin" ]]; then

@@ -50,11 +50,11 @@ grep -Eq '^[[:space:]]*scale[[:space:]]*=[[:space:]]*1$' "$dunstrc" \
     || fail "Dunst should not enlarge notifications with auto-detected DPI scaling"
 grep -Eq '^[[:space:]]*corner_radius[[:space:]]*=[[:space:]]*14$' "$dunstrc" \
     || fail "Dunst notifications should use compact rounded cards"
-grep -Eq '^[[:space:]]*background[[:space:]]*=[[:space:]]*"#11141ED9"$' "$dunstrc" \
-    || fail "Dunst notification background alpha should match st"
+grep -Eq '^[[:space:]]*background[[:space:]]*=[[:space:]]*"#122135DB"$' "$dunstrc" \
+    || fail "Dunst should use the blue glass background"
 grep -Eq '^[[:space:]]*history_length[[:space:]]*=[[:space:]]*50$' "$dunstrc" \
     || fail "Dunst should keep enough history for the center"
-grep -Fq '"$DUNST_BIN" -config "$CONFIG"' "$dunst_launch" \
+grep -Fq '/usr/bin/dunst -config "$dir/dunstrc"' "$dunst_launch" \
     || fail "Dunst launcher should use the managed config"
 grep -Fq 'dunst/launch.sh' "$xinitrc" \
     || fail "X11 session should start Dunst"

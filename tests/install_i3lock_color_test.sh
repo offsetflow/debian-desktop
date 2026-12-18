@@ -40,9 +40,12 @@ printf 'make' >>"$COMMAND_LOG"
 printf ' %s' "$@" >>"$COMMAND_LOG"
 printf '\n' >>"$COMMAND_LOG"
 if [ "${*##* install}" != "$*" ]; then
-    mkdir -p "$HOME/.local/bin"
-    printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/i3lock-color"
-    chmod +x "$HOME/.local/bin/i3lock-color"
+    for arg in "$@"; do
+        case "$arg" in DESTDIR=*) dest=$(printf '%s' "$arg" | cut -d= -f2-) ;; esac
+    done
+    mkdir -p "$dest$HOME/.local/bin"
+    printf '#!/bin/sh\nexit 0\n' >"$dest$HOME/.local/bin/i3lock-color"
+    chmod +x "$dest$HOME/.local/bin/i3lock-color"
 fi
 EOF
 chmod +x "$stub_dir/autoreconf" "$stub_dir/make"

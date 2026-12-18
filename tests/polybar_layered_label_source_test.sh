@@ -13,11 +13,11 @@ fail() {
 
 grep -Eq '^[[:space:]]*pseudo-transparency[[:space:]]*=[[:space:]]*false[[:space:]]*$' "$polybar_config" \
     || fail "Polybar must use real ARGB transparency"
-grep -Eq '^[[:space:]]*active[[:space:]]*=[[:space:]]*#30ffffff[[:space:]]*$' "$polybar_config" \
-    || fail "active label must use a neutral overlay that follows the wallpaper"
+grep -Eq '^[[:space:]]*active[[:space:]]*=[[:space:]]*#340A84FF[[:space:]]*$' "$polybar_config" \
+    || fail "active label must use a translucent blue overlay"
 grep -Eq '^[[:space:]]*border-top-size[[:space:]]*=[[:space:]]*0[[:space:]]*$' "$polybar_config" \
     || fail "Polybar must not leave an inset above the status bar"
-grep -Eq '^[[:space:]]*border-bottom-size[[:space:]]*=[[:space:]]*4px[[:space:]]*$' "$polybar_config" \
+grep -Fq 'border-bottom-size = ${env:BAR_BORDER_BOTTOM_SIZE:4px}' "$polybar_config" \
     || fail "active label must keep the bottom inset"
 
 grep -Eq '^[[:space:]]*label-active[[:space:]]*=[[:space:]]*%name%[[:space:]]*$' "$polybar_config" \

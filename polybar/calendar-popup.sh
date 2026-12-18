@@ -5,8 +5,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 POPUP="$SCRIPT_DIR/calendar-popup.py"
 PYTHON_BIN=${PYTHON_BIN:-/usr/bin/python3}
 RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp}
-PID_FILE="$RUNTIME_DIR/debian-desktop-calendar-$(id -u).pid"
-LOG_FILE="$RUNTIME_DIR/debian-desktop-calendar-$(id -u).log"
+PID_FILE="$RUNTIME_DIR/dwm-lumen-calendar-$(id -u).pid"
+LOG_FILE="$RUNTIME_DIR/dwm-lumen-calendar-$(id -u).log"
 
 toggle_running_popup() {
     [ -r "$PID_FILE" ] || return 1

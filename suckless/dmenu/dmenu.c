@@ -18,6 +18,7 @@
 #include <X11/extensions/Xrender.h>
 #include <X11/Xft/Xft.h>
 
+#include <picom/dwm-motion.h>
 #include "drw.h"
 #include "util.h"
 
@@ -30,7 +31,7 @@
 
 /* enums */
 enum { SchemeNorm, SchemeSel, SchemeNormHighlight, SchemeSelHighlight, SchemeInput,
-       SchemeOut, SchemeBorder, SchemeLast }; /* color schemes */
+       SchemeOut, SchemeAccent, SchemeBorder, SchemeLast }; /* color schemes */
 
 struct item {
 	char *text;
@@ -43,6 +44,7 @@ static char numbers[NUMBERSBUFSIZE] = "";
 static char text[BUFSIZ] = "";
 static char *embed;
 static int bh, mw, mh;
+static int accent = 3;
 static int inputw = 0, promptw;
 static int lrpad; /* sum of left and right padding */
 static size_t cursor;
@@ -218,6 +220,10 @@ drawitem(struct item *item, int x, int y, int w)
 
 	r = drw_text(drw, x, y, w, bh, lrpad / 2, item->text, 0);
 	drawhighlights(item, x, y, w);
+	if (lines > 0 && item == sel && w >= accent && bh > 2 * accent) {
+		drw_setscheme(drw, scheme[SchemeAccent]);
+		drw_rect(drw, x, y + accent, accent, bh - 2 * accent, 1, 0);
+	}
 	return r;
 }
 
@@ -264,7 +270,7 @@ drawmenu(void)
 	if (lines > 0) {
 		/* draw vertical list */
 		for (item = curr; item != next; item = item->right)
-			drawitem(item, x, y += bh, mw - x);
+			drawitem(item, 0, y += bh, mw);
 	} else if (matches) {
 		/* draw horizontal list */
 		x += inputw;
@@ -790,6 +796,38 @@ run(void)
 	}
 }
 
+/* Scale the selected monitor's named fonts, including a custom -fn. */
+static void
+hidpifonts(void)
+{
+	const char *names[LENGTH(fonts)];
+	FcChar8 *scaled[LENGTH(fonts)] = {0};
+	for (size_t j = 0; j < LENGTH(fonts); j++) {
+		FcPattern *pat = FcNameParse((const FcChar8 *)fonts[j]);
+		double size;
+		names[j] = fonts[j];
+		if (!pat)
+			continue;
+		const char *field = FcPatternGetDouble(pat, FC_PIXEL_SIZE, 0, &size)
+				== FcResultMatch ? FC_PIXEL_SIZE : FC_SIZE;
+		if (FcPatternGetDouble(pat, field, 0, &size) == FcResultMatch) {
+			FcPatternDel(pat, field);
+			FcPatternAddDouble(pat, field, size * 2.0);
+			scaled[j] = FcNameUnparse(pat);
+			if (scaled[j])
+				names[j] = (const char *)scaled[j];
+		}
+		FcPatternDestroy(pat);
+	}
+	drw_fontset_free(drw->fonts);
+	if (!drw_fontset_create(drw, names, LENGTH(names)))
+		die("no scaled fonts could be loaded");
+	for (size_t j = 0; j < LENGTH(fonts); j++)
+		if (scaled[j])
+			FcStrFree(scaled[j]);
+	lrpad = drw->fonts->h;
+}
+
 static void
 setup(void)
 {
@@ -843,8 +881,19 @@ setup(void)
 				if (INTERSECT(x, y, 1, 1, info[i]) != 0)
 					break;
 
+		if (i >= n)
+			i = 0;
+		int panelwidth = menu_width;
+		if (dwm_hidpi(info[i].width, info[i].height)) {
+			hidpifonts();
+			panelwidth *= 2;
+			bh = MAX(drw->fonts->h + 4, 2 * lineheight);
+			mh = (lines + 1) * bh;
+			border_width *= 2;
+			accent *= 2;
+		}
 		if (centered) {
-			mw = MIN(menu_width,
+			mw = MIN(panelwidth,
 			         info[i].width - MIN(2 * border_width, info[i].width));
 			x = info[i].x_org +
 			    (info[i].width - mw - 2 * border_width) / 2;

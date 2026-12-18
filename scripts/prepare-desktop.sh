@@ -15,7 +15,7 @@ x11_runtime=(
     xserver-xorg-input-libinput
     xinit
     x11-xserver-utils
-    # CAVA 启动时通过 xprop 查询终端全屏状态，退出后恢复。
+    # xev 监听显示器插拔，xprop 用于检查窗口和还原 CAVA 全屏状态。
     x11-utils
     dbus-x11
 )
@@ -46,6 +46,8 @@ desktop_runtime=(
     flameshot
     feh
     ffmpeg
+    # 锁屏用 FFmpeg 合成 SVG 图层，中文时间由 i3lock-color 实时绘制。
+    librsvg2-2
     # 动态壁纸视频播放；xwinwrap 的进程锁由 util-linux 提供。
     mpv
     # python3 用于通过 mpv IPC 精确停止壁纸，不影响其他视频播放器。
@@ -126,7 +128,7 @@ suckless_headers=(
     libxext-dev
 )
 
-# Picom 的 X11/XCB、OpenGL、配置解析、事件循环和字体开发依赖。
+# Lumen 和顶栏交互组件共用的 XCB、OpenGL 与字体开发依赖。
 picom_headers=(
     libx11-xcb-dev
     libxcb1-dev
@@ -139,6 +141,7 @@ picom_headers=(
     libxcb-render0-dev
     libxcb-render-util0-dev
     libxcb-shape0-dev
+    libxcb-sync-dev
     libxcb-util-dev
     libxcb-xfixes0-dev
     libpixman-1-dev

@@ -32,6 +32,7 @@ for stage_name in \
     prepare-mise.sh \
     install-suckless.sh \
     install-picom.sh \
+    install-polybar.sh \
     install-xwinwrap.sh \
     install-omz.sh \
     deploy.sh \
@@ -52,6 +53,7 @@ install-i3lock-color.sh
 prepare-mise.sh
 install-suckless.sh
 install-picom.sh
+install-polybar.sh
 install-xwinwrap.sh
 install-omz.sh
 deploy.sh
@@ -74,6 +76,7 @@ install-i3lock-color.sh
 prepare-mise.sh
 install-suckless.sh
 install-picom.sh
+install-polybar.sh
 install-xwinwrap.sh
 install-omz.sh
 EOF

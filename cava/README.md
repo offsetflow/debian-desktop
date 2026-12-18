@@ -1,7 +1,6 @@
 # CAVA
 
-运行 `cava-music`：30 FPS，青色、蓝色、紫色到粉色的八段渐变频谱。
-配色来自 [Spyder-0 的 Catppuccin Mocha 示例](https://github.com/Spyder-0/Cava-Config-File)。
+运行 `cava-music` 可在终端显示 30 FPS 的冰蓝八段渐变频谱。
 柱数随窗口宽度自动调整。在 st/dwm 下启动时自动全屏，铺满当前显示器。
 降低平滑强度，让频谱对音乐变化更直接；无声 5 秒后休眠。
 
@@ -14,3 +13,5 @@
 配置由仓库管理。`scripts/deploy.sh --cava` 部署配置与启动命令的软链接。
 启动器仅在运行目录创建临时配置，设备名称和运行状态不写入仓库。
 直接运行系统命令 `cava` 时，使用相同外观和系统默认输出。
+
+主屏顶栏的 20 根细柱由 `polybar/widgets/spectrum.py` 管理，两者的尺寸和刷新率相互独立。

@@ -22,3 +22,8 @@
 
 # Neovim 在当前目录生成的本地日志
 /.nvimlog
+
+# Meson 输出和 Python 运行缓存
+/picom/build/
+__pycache__/
+*.py[cod]

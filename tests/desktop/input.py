@@ -1,0 +1,119 @@
+"""XTEST helpers for the private, authenticated test server only."""
+import ctypes as c
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+import gi
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk
+
+out = Path(os.environ['OUT'])
+if not (re.fullmatch(r':[1-9]\d*', os.environ['DISPLAY'])
+        and '/xvfb-run.' in os.environ['XAUTHORITY'] and os.environ.get("LAB_DISPLAY") == "1"):
+    raise RuntimeError("requires tests/desktop/run.sh")
+lib = c.CDLL("libX11.so.6")
+xt = c.CDLL("libXtst.so.6")
+lib.XOpenDisplay.restype = c.c_void_p
+d = c.c_void_p(lib.XOpenDisplay(None))
+lib.XStringToKeysym.restype = c.c_ulong
+lib.XKeysymToKeycode.restype = c.c_uint
+assert d.value
+root = Gdk.get_default_root_window()
+
+
+def wait(seconds=.025):
+    lib.XSync(d, 0)
+    time.sleep(seconds)
+
+
+def key(name, down):
+    code = lib.XKeysymToKeycode(d, lib.XStringToKeysym(name.encode()))
+    assert code != 0 and xt.XTestFakeKeyEvent(d, code, down, 0)
+    wait(.008)
+
+
+def combo(*keys):
+    for name in keys:
+        key(name, 1)
+    for name in reversed(keys):
+        key(name, 0)
+
+
+def mod(*keys):
+    combo('Alt_L', *keys)
+
+
+def move(x, y, pause=.022):
+    assert xt.XTestFakeMotionEvent(d, 0, int(x), int(y), 0)
+    wait(pause)
+
+
+def button(n, down):
+    assert xt.XTestFakeButtonEvent(d, n, down, 0)
+    wait(.024)
+
+
+def click(x, y, n=1):
+    move(x, y)
+    button(n, 1)
+    button(n, 0)
+
+
+def prop(window, name):
+    cmd = ['xprop'] + (['-root'] if not window else ['-id', str(window)])
+    return subprocess.check_output(cmd + [name], text=True).strip()
+
+
+def tree():
+    raw = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
+    return [ (wid, name, wmclass, *map(int, (x, y, w, h))) for wid, name, wmclass, w, h, x, y in
+             re.findall(r'(0x[\da-f]+) (?:"(.*?)"|\(has no name\)): \(".*?" "(.*?)"\)\s+(\d+)x(\d+)\+(-?\d+)\+(-?\d+)', raw)]
+
+
+def windows(cls=None):
+    return [e for e in tree() if cls is None or e[2]==cls]
+
+
+def active():
+    return prop(None, '_NET_ACTIVE_WINDOW').split()[-1]
+
+
+def check_focus_border(x11_width, tolerance=0):
+    """Check straight edges in the final composited image, away from corners."""
+    target = active()
+    _, _, _, x, y, width, height = next(w for w in windows() if w[0] == target)
+    info = subprocess.check_output(['xwininfo', '-id', target], text=True)
+    bw = int(re.search(r'Border width:\s*(\d+)', info)[1])
+    assert bw == x11_width, (bw, x11_width)
+    right, bottom = x + width + 2*bw - 1, y + height + 2*bw - 1
+    cx, cy = (x + right)//2, (y + bottom)//2
+    img = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+    pixels = img.get_pixels()
+    def color(i, j):
+        offset = j*img.get_rowstride() + i*img.get_n_channels()
+        return pixels[offset:offset+3]
+    def blue(rgb):
+        return all(abs(a-b) <= tolerance for a, b in zip(rgb, bytes.fromhex('0a84ff')))
+    for i, j, dx, dy in [(x, cy, 1, 0), (right, cy, -1, 0),
+                         (cx, y, 0, 1), (cx, bottom, 0, -1)]:
+        stripe = [color(i + k*dx, j + k*dy) for k in range(4)]
+        assert list(map(blue, stripe)) == [True, True, True, False], (i, j, stripe)
+    print(f'PASS: focused #0A84FF is 3px on all four edges, X11 width {bw}px')
+
+
+def shot(name):
+    img = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+    img.savev(str(out/(name+'.png')), 'png', [], [])
+    print('frame:', name, 'active:', active())
+    return img
+
+
+def until(pred, timeout=2):
+    limit = time.monotonic()+timeout
+    while time.monotonic() < limit:
+        if pred():
+            return
+        wait()
+    raise AssertionError((pred, tree()))

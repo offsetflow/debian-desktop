@@ -25,6 +25,8 @@ from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 WINDOW_WIDTH = 430
 WINDOW_HEIGHT = 700
+SCALE = 1.5 if os.environ.get("DESKTOP_SCALE") == "1.5" else 1
+PIXEL_WIDTH, PIXEL_HEIGHT = round(WINDOW_WIDTH * SCALE), round(WINDOW_HEIGHT * SCALE)
 CARD_LEFT = 18
 CARD_TOP = 112
 CARD_WIDTH = WINDOW_WIDTH - 36
@@ -34,9 +36,9 @@ VISIBLE_CARDS = 4
 
 WHITE = (0.97, 0.97, 0.99, 1.0)
 TEXT = (0.88, 0.89, 0.93, 1.0)
-MUTED = (0.60, 0.62, 0.69, 1.0)
+MUTED = (0.68, 0.74, 0.82, 1.0)
 FAINT = (0.43, 0.45, 0.52, 1.0)
-VIOLET = (0.56, 0.39, 1.0, 1.0)
+BLUE = (0.04, 0.52, 1.0, 1.0)
 CYAN = (0.32, 0.73, 1.0, 1.0)
 MINT = (0.37, 0.86, 0.67, 1.0)
 PINK = (1.0, 0.43, 0.66, 1.0)
@@ -217,10 +219,10 @@ def icon_style(notification):
     if any(word in identity for word in ("image", "picture", "screenshot", "截图", "flameshot")):
         return CYAN, "\uf03e"
     if any(word in identity for word in ("update", "package", "apt", "更新", "软件包")):
-        return VIOLET, "\uf1b2"
+        return BLUE, "\uf1b2"
     if any(word in identity for word in ("mail", "email", "邮件")):
         return PINK, "\uf0e0"
-    return VIOLET, "\uf0f3"
+    return BLUE, "\uf0f3"
 
 
 class NotificationCenter(Gtk.Window):
@@ -241,7 +243,7 @@ class NotificationCenter(Gtk.Window):
             warnings.simplefilter("ignore", DeprecationWarning)
             self.set_wmclass("desktop-notification-center", "DesktopNotificationCenter")
         self.set_name("desktop-notification-center")
-        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.set_default_size(PIXEL_WIDTH, PIXEL_HEIGHT)
         self.set_resizable(False)
         self.set_decorated(False)
         self.set_keep_above(True)
@@ -256,7 +258,7 @@ class NotificationCenter(Gtk.Window):
             self.set_visual(visual)
 
         self.area = Gtk.DrawingArea()
-        self.area.set_size_request(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.area.set_size_request(PIXEL_WIDTH, PIXEL_HEIGHT)
         self.area.set_can_focus(True)
         self.area.add_events(
             Gdk.EventMask.BUTTON_PRESS_MASK
@@ -313,13 +315,14 @@ class NotificationCenter(Gtk.Window):
         return GLib.SOURCE_CONTINUE
 
     def on_draw(self, _widget, cr):
+        cr.scale(SCALE, SCALE)
         cr.set_operator(cairo.OPERATOR_SOURCE)
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
 
         rounded_rectangle(cr, 0.6, 0.6, WINDOW_WIDTH - 1.2, WINDOW_HEIGHT - 1.2, 20)
-        cr.set_source_rgba(0.052, 0.061, 0.085, 0.84)
+        cr.set_source_rgba(0.064, 0.114, 0.178, 0.86)
         cr.fill_preserve()
         cr.set_line_width(1.2)
         cr.set_source_rgba(1, 1, 1, 0.21)
@@ -394,7 +397,7 @@ class NotificationCenter(Gtk.Window):
     def draw_notification_card(self, cr, notification, index, y):
         hovered = self.hovered_card == index
         rounded_rectangle(cr, CARD_LEFT, y, CARD_WIDTH, CARD_HEIGHT, 18)
-        cr.set_source_rgba(1, 1, 1, 0.095 if hovered else 0.065)
+        cr.set_source_rgba(0.26, 0.60, 1.0, 0.24 if hovered else 0.105)
         cr.fill_preserve()
         cr.set_line_width(1)
         cr.set_source_rgba(1, 1, 1, 0.18 if hovered else 0.12)
@@ -485,10 +488,10 @@ class NotificationCenter(Gtk.Window):
         return region_x <= x <= region_x + width and region_y <= y <= region_y + height
 
     def on_motion(self, _widget, event):
-        clear_hovered = self.point_in_region(event.x, event.y, self.clear_region)
+        clear_hovered = self.point_in_region((event.x / SCALE), (event.y / SCALE), self.clear_region)
         hovered_card = None
         for region in self.card_regions:
-            if self.point_in_region(event.x, event.y, region):
+            if self.point_in_region((event.x / SCALE), (event.y / SCALE), region):
                 hovered_card = region[4]
                 break
         if clear_hovered != self.clear_hovered or hovered_card != self.hovered_card:
@@ -504,7 +507,7 @@ class NotificationCenter(Gtk.Window):
         return True
 
     def on_button_press(self, _widget, event):
-        if event.button == 1 and self.point_in_region(event.x, event.y, self.clear_region):
+        if event.button == 1 and self.point_in_region((event.x / SCALE), (event.y / SCALE), self.clear_region):
             if self.demo:
                 self.notifications = []
                 self.area.queue_draw()
@@ -515,7 +518,7 @@ class NotificationCenter(Gtk.Window):
 
         selected_index = None
         for region in self.card_regions:
-            if self.point_in_region(event.x, event.y, region):
+            if self.point_in_region((event.x / SCALE), (event.y / SCALE), region):
                 selected_index = region[4]
                 break
         if selected_index is None or selected_index >= len(self.notifications):
@@ -580,10 +583,10 @@ class NotificationCenter(Gtk.Window):
         monitor = display.get_monitor_at_point(pointer_x, pointer_y)
         geometry = monitor.get_geometry()
 
-        x = geometry.x + geometry.width - WINDOW_WIDTH - 14
-        y = geometry.y + 44
-        if y + WINDOW_HEIGHT > geometry.y + geometry.height - 8:
-            y = geometry.y + max(8, geometry.height - WINDOW_HEIGHT - 8)
+        x = geometry.x + geometry.width - PIXEL_WIDTH - round(14 * SCALE)
+        y = geometry.y + round(44 * SCALE)
+        if y + PIXEL_HEIGHT > geometry.y + geometry.height - 8:
+            y = geometry.y + max(8, geometry.height - PIXEL_HEIGHT - 8)
         self.move(int(x), int(y))
         self.area.grab_focus()
         return GLib.SOURCE_REMOVE
