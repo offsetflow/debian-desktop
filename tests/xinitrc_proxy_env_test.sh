@@ -16,17 +16,23 @@ mkdir -p \
     "$test_repo/x11" \
     "$test_repo/mihomo" \
     "$test_repo/wallpapers" \
+    "$test_repo/dunst" \
     "$test_repo/picom" \
     "$test_home/.local/bin" \
     "$test_bin"
 
-cp "$repo_dir/x11/xinitrc" "$test_repo/x11/xinitrc"
+cp "$repo_dir/x11/"{xinitrc,start-flclash.py} "$test_repo/x11/"
+export XDG_CONFIG_HOME="$test_home/.config" XDG_RUNTIME_DIR="$test_root/runtime"
+export DISPLAY=:flclash-fixture
+mkdir -p "$XDG_CONFIG_HOME/autostart" "$XDG_RUNTIME_DIR"
 
 for script in \
     "$test_repo/x11/setup-monitors.sh" \
     "$test_repo/mihomo/start.sh" \
     "$test_repo/wallpapers/set-wallpaper.sh" \
-    "$test_repo/picom/launch.sh"; do
+    "$test_repo/picom/launch.sh" \
+    "$test_repo/dunst/launch.sh" \
+    "$test_bin/flameshot"; do
     printf '#!/bin/sh\nexit 0\n' >"$script"
     chmod +x "$script"
 done
@@ -39,9 +45,23 @@ chmod +x "$test_bin/xrdb"
 
 cat >"$test_bin/dbus-update-activation-environment" <<'EOF'
 #!/bin/sh
+printf 'environment\n' >>"$HOME/portal.log"
 exit 0
 EOF
 chmod +x "$test_bin/dbus-update-activation-environment"
+
+cat >"$test_bin/systemctl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    '--user --quiet is-failed xdg-desktop-portal-gtk.service')
+        printf 'check\n' >>"$HOME/portal.log"
+        test -e "$HOME/portal-failed" ;;
+    '--user --no-block start xdg-desktop-portal-gtk.service')
+        printf 'recover\n' >>"$HOME/portal.log" ;;
+    *) printf 'unexpected\n' >>"$HOME/portal.log"; exit 1 ;;
+esac
+EOF
+chmod +x "$test_bin/systemctl"
 
 cat >"$test_bin/fcitx5" <<'EOF'
 #!/bin/sh
@@ -54,6 +74,30 @@ cat >"$test_home/.local/bin/dwm" <<'EOF'
 env >"$CAPTURED_ENV"
 EOF
 chmod +x "$test_home/.local/bin/dwm"
+
+# A private stand-in must receive the login switches exactly once. Never
+# start the real proxy or inspect the real X session from this test.
+cat >"$test_home/.local/bin/FlClash" <<'EOF'
+#!/bin/sh
+printf '%s|%s\n' "$1" "$2" >>"$HOME/flclash.log"
+exec /bin/sleep 2
+EOF
+printf '#!/bin/sh\necho polybar-main_stub\n' >"$test_bin/xwininfo"
+chmod +x "$test_home/.local/bin/FlClash" "$test_bin/xwininfo"
+entry="$XDG_CONFIG_HOME/autostart/FlClash.desktop"
+run_client() {
+    HOME="$test_home" PATH="$test_home/.local/bin:$test_bin:/usr/bin:/bin" \
+        "$test_repo/x11/start-flclash.py"
+}
+run_client
+for disabled in 'Hidden=true' 'X-GNOME-Autostart-enabled=false' 'NotShowIn=dwm;'; do
+    printf '[Desktop Entry]\nType=Application\nName=FlClash\nExec=FlClash\n%s\n' "$disabled" >"$entry"
+    run_client
+done
+[[ ! -e "$test_home/flclash.log" ]]
+printf '[Desktop Entry]\nType=Application\nName=FlClash\nExec="%s" --test "one argument"\n' \
+    "$test_home/.local/bin/FlClash" >"$entry"
+: >"$test_home/portal-failed"
 
 env \
     -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \
@@ -71,6 +115,14 @@ if [[ -e "$xrdb_log" ]]; then
     exit 1
 fi
 
+for _ in {1..80}; do
+    [[ -s "$test_home/flclash.log" ]] && break
+    sleep .025
+done
+run_client
+[[ $(cat "$test_home/flclash.log") == '--test|one argument' ]]
+
+rm "$test_home/portal-failed"
 : >"$test_home/.Xresources"
 env \
     HOME="$test_home" \
@@ -81,6 +133,7 @@ env \
     XRDB_LOG="$xrdb_log" \
     "$test_repo/x11/xinitrc"
 grep -Fqx -- "-merge $test_home/.Xresources" "$xrdb_log"
+[[ $(cat "$test_home/portal.log") == $'environment\ncheck\nrecover\nenvironment\ncheck' ]]
 
 if [[ $(grep -Fxc -- "-rd" "$fcitx_log") -ne 2 ]]; then
     echo "xinitrc did not replace stale fcitx5 for every X session" >&2

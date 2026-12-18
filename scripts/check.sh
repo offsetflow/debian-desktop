@@ -84,6 +84,7 @@ if [ ! -s "$REPO_DIR/polybar/fonts/meter-fonts/LumenThinMeter.ttf" ]; then
 fi
 
 check_executable "$REPO_DIR/x11/start-dwm.sh"
+check_executable "$REPO_DIR/x11/start-flclash.py"
 check_executable "$REPO_DIR/x11/app-scale.py"
 check_executable "$REPO_DIR/x11/display-events.py"
 check_executable "$REPO_DIR/scripts/install-app-scale.py"

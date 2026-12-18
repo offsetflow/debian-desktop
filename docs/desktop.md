@@ -30,7 +30,9 @@
 - `x11/app-scale.py` 按启动屏幕设置进程参数。Spotify、Chrome、MarkText 和 ChatGPT 使用设备缩放参数，IDEA 和 CLion 使用 `x11/jetbrains-4k.vmoptions`，Thunar、音量控制、LocalSend、FlClash、Zathura 和 Memory Analyzer 等使用 GTK 缩放，Flameshot 和输入法配置工具使用 Qt 缩放。保留显式缩放参数、用户 VM 选项及全局 Xft DPI。
 - mpv、feh 和 nsxiv 只调整界面文字，保持视频、图片和壁纸的原始像素。nsxiv 启动时只更新默认的 `Nsxiv.bar.font` 资源。st 和 dmenu 的分屏逻辑在各自源码中，独立于 Python 启动入口。
 - 安装或更新应用后运行 `./scripts/install-app-scale.py`。脚本在 `~/.local/bin/` 和 `~/.local/share/applications/` 中为已安装且受支持的程序生成入口，保留自定义命令和同名个人菜单。原有 JetBrains 和 Memory Analyzer 链接目标保存在 `~/.local/lib/debian-desktop/native/`。直接运行 `/usr/bin/spotify` 等厂商路径会跳过自动缩放。
-- 若已有 FlClash 自启动或链接入口，安装时只替换其中的原厂启动路径。Thunar 的 D-Bus 启动使用 `x11/thunar-scale.conf`，首次安装后可执行 `systemctl --user daemon-reload` 刷新用户服务定义，已运行的应用会继续运行。
+- FlClash 的自启动开关由应用自己管理。通过 `startx`、`dwm-right` 或 `dwm-left` 登录时，`x11/start-flclash.py` 读取已启用的 `~/.config/autostart/FlClash.desktop`，等顶栏出现后使用分屏缩放入口启动。顶栏未就绪时最多等待约 3 秒，窗口管理器照常启动。已在运行的客户端不会重复打开。关闭该自启动项后下次登录不再拉起。订阅和节点配置保留在用户目录。
+- Thunar 的 D-Bus 启动使用 `x11/thunar-scale.conf`，首次安装后可执行 `systemctl --user daemon-reload` 刷新用户服务定义，已运行的应用会继续运行。
+- 如果在两次登录之间 GTK portal 因 X11 已退出而启动失败，登录脚本会在同步显示环境后异步重试。排查 FlClash 时用 `pgrep -x FlClash` 检查客户端，用 `ss -ltnp 'sport = :7890'` 核对本机监听进程是 FlClashCore。
 - 安装检查可用 `./scripts/check.sh --desktop`。想确认应用按哪个比例启动，执行 `./x11/app-scale.py --scale`，输出 2 或 1。可用 `./tests/display_events_test.sh` 在模拟插拔中验证时序选择和内屏恢复，不操作日常显示器。
 
 ## 在已安装依赖的机器上更新

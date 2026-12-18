@@ -26,13 +26,18 @@ export XDG_CURRENT_DESKTOP="dwm"
 export XDG_SESSION_DESKTOP="dwm"
 export XDG_SESSION_TYPE="x11"
 
-if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+if command -v dbus-update-activation-environment >/dev/null 2>&1 &&
     dbus-update-activation-environment --systemd \
         DISPLAY \
         XAUTHORITY \
         XDG_CURRENT_DESKTOP \
         XDG_SESSION_DESKTOP \
-        XDG_SESSION_TYPE
+        XDG_SESSION_TYPE; then
+    # 两次 startx 之间，旧会话可能在 X11 退出后激活 GTK portal。
+    # 更新显示环境后只重试已失败的服务，避免 FlClash 等待 D-Bus 超时。
+    if systemctl --user --quiet is-failed xdg-desktop-portal-gtk.service 2>/dev/null; then
+        systemctl --user --no-block start xdg-desktop-portal-gtk.service
+    fi
 fi
 
 # 显式导出输入法环境变量，确保终端、浏览器和 GTK/Qt 应用都能调起 fcitx5。
@@ -85,6 +90,11 @@ if [ -x "$watcher" ]; then
     mkdir -p "${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop"
     "$watcher" "$monitor_position" </dev/null \
         >"${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop/displays.log" 2>&1 &
+fi
+
+# startx 不处理 XDG 自启动项。只启动用户已启用的 FlClash，异步等待顶栏。
+if [ -r "${XDG_CONFIG_HOME:-"$HOME/.config"}/autostart/FlClash.desktop" ]; then
+    "$HOME/workspace/personal/debian-desktop/x11/start-flclash.py" </dev/null >/dev/null 2>&1 &
 fi
 
 # 由 startx 启动 dwm。

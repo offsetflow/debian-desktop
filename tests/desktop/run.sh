@@ -63,8 +63,10 @@ for f in "$r/x11/setup-monitors.sh" "$r/wallpapers/set-wallpaper.sh" \
     printf '#!/bin/sh\nexit 0\n' >"$f"
     chmod +x "$f"
 done
-printf '#!/bin/sh\nexit 1\n' >"$tmp/.local/bin/wpctl"
-chmod +x "$tmp/.local/bin/wpctl"
+for f in "$tmp"/.local/bin/{systemctl,wpctl}; do
+    printf '#!/bin/sh\nexit 1\n' >"$f"
+    chmod +x "$f"
+done
 printf '#!/bin/sh\n[ "$1" != get ] || echo "  64%%"\n' >"$r/polybar/audio.sh"
 printf '#!/bin/sh\n[ "$1" != get ] || echo "☀ 80%%"\n' >"$r/polybar/brightness.sh"
 printf '#!/bin/sh\necho "EN"\n' >"$r/polybar/input-method.sh"
