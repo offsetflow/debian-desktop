@@ -91,20 +91,6 @@ def image_viewer_font(scale):
         pass
 
 
-def chrome_h1_args(args):
-    # A separate process keeps these switches out of the daily Chrome session.
-    switches = {arg.partition("=")[0] for arg in args}
-    if switches & {"--user-data-dir", "-user-data-dir"}:
-        raise SystemExit("chrome-h1: --user-data-dir is reserved for the isolated profile")
-    config = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
-    profile = config / "google-chrome-h1"
-    flags = [f"--user-data-dir={profile}", "--disable-http2",
-             "--no-first-run", "--no-default-browser-check"]
-    if not switches & {"--proxy-server", "--proxy-pac-url", "--proxy-auto-detect", "--no-proxy-server"}:
-        flags.append("--proxy-server=socks5://127.0.0.1:7890")
-    return [*flags, *args]
-
-
 def monitor_module_available():
     # A missing module or a different GDK layout must keep the launch-scale fallback.
     import ctypes
@@ -144,8 +130,6 @@ class Launch:
     """One launch, with private argv and environment. Toolkit changes stay local."""
 
     def __init__(self, name, args, scale, display=None):
-        if name == "chrome-h1":
-            name, args = "google-chrome", chrome_h1_args(args)
         self.name = name
         self.args = list(args)
         self.scale = scale
@@ -260,9 +244,8 @@ def command(name, args, scale, display=None):
 
 def explain(name, display):
     """Show configuration and geometry without invoking the app or changing files."""
-    key = "google-chrome" if name == "chrome-h1" else name
-    adapter = adapter_for(key)
-    source = "registered" if key in SYSTEM or key in LOCAL else ("detected" if adapter else "unmanaged")
+    adapter = adapter_for(name)
+    source = "registered" if name in SYSTEM or name in LOCAL else ("detected" if adapter else "unmanaged")
     return {
         "app": name, "adapter": adapter, "source": source, "managed": managed(name),
         "current": display.current.name if display.current else None, "scale": display.scale,

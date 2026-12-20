@@ -50,7 +50,7 @@ custom_cmd = (bin_dir / 'flameshot').read_bytes()
 for _ in range(2):
     subprocess.run([repo / 'scripts/install-app-scale.py'], check=True)
     if os.access('/usr/bin/google-chrome', os.X_OK):
-        assert (bin_dir / 'chrome-h1').readlink() == handler
+        assert (bin_dir / 'google-chrome').readlink() == handler
     assert custom_entry.read_text() == '[Desktop Entry]\nExec=my-image-viewer %F\n'
     assert (bin_dir / 'flameshot').read_bytes() == custom_cmd
     if (bin_dir / 'FlClash').is_symlink():
@@ -62,15 +62,6 @@ for _ in range(2):
     if (bin_dir / 'Thunar').is_symlink() and unit.exists() and 'ExecStart=/usr/bin/Thunar --daemon' in unit.read_text():
         conf = home / '.config/systemd/user/thunar.service.d/50-desktop-scale.conf'
         assert conf.resolve() == repo / 'x11/thunar-scale.conf' and conf.is_file()
-
-# An existing private command must win over the optional Chrome alias.
-with patch.dict(os.environ, HOME=str(home / 'custom-bin')):
-    installer = runpy.run_path(str(repo / 'scripts/install-app-scale.py'))
-    custom_h1 = installer['commands'] / 'chrome-h1'
-    custom_h1.parent.mkdir(parents=True)
-    custom_h1.write_text("personal")
-    assert not installer['system_app']('chrome-h1', 'google-chrome')
-    assert custom_h1.read_text() == "personal"
 
 print('PASS: repeat install, desktop actions, original commands and custom entries')
 module = str(launch['MONITOR_MODULE'])
@@ -156,15 +147,6 @@ for x, scale in [(2400, 2), (330, 1), (4580, 2)]:
         override = ['--force-device-scale-factor=1.25']
         assert command(name, override, scale)[0][1:] == override
         assert 'GTK3_MODULES' not in command(name, override, scale)[1]
-    url = 'https://example.invalid/?q=a%20b&n=1'
-    h1, _ = command('chrome-h1', [url], scale)
-    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
-    assert h1[0] == '/usr/bin/google-chrome' and h1[-1] == url
-    assert h1.count('--disable-http2') == 1
-    assert '--disable-quic' not in h1
-    assert '--proxy-server=socks5://127.0.0.1:7890' in h1
-    assert f'--user-data-dir={config / "google-chrome-h1"}' in h1
-    assert h1[1:3] == gtk_flags and '--force-device-scale-factor=2' not in h1
     for name in gtk_apps:
         argv, env = command(name, ['file with spaces'], scale)
         assert argv == ['/usr/bin/' + name, 'file with spaces']
@@ -192,19 +174,6 @@ for x, scale in [(2400, 2), (330, 1), (4580, 2)]:
         launch['image_viewer_font'](scale)
         values = subprocess.check_output(['xrdb', '-query'], text=True).splitlines()
         assert any(v.split() == ['Nsxiv.bar.font:', f'monospace-{8*scale}'] for v in values)
-
-for option in ('--user-data-dir=/tmp/example', '--user-data-dir', '-user-data-dir=custom'):
-    try:
-        command('chrome-h1', [option], 1)
-    except SystemExit as exc:
-        assert 'user-data-dir' in str(exc)
-    else:
-        raise AssertionError('profile override should be rejected')
-override = ['--no-proxy-server', '--force-device-scale-factor=1.25']
-h1, _ = command('chrome-h1', override, 2)
-assert h1[-2:] == override and not any(a.startswith('--proxy-server=') for a in h1)
-assert '--force-device-scale-factor=2' not in h1
-print('PASS: independent Chrome profile, proxy selection and 2x / 1x scaling')
 
 custom = home / 'custom.vmoptions'
 custom.write_text('-Xmx2048m\n')

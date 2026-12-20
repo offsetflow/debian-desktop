@@ -37,6 +37,13 @@ class Discovery(unittest.TestCase):
             f'[Desktop Entry]\nType=Application\nName=Demo\nExec={name} %U\n{flags}\n')
         return exe
 
+    def test_chrome_install_registers_only_the_system_command(self):
+        self.app('google-chrome', 'libgtk-3.so.0')
+        for _ in range(2):
+            self.install['refresh'](self.entries, self.bin)
+            self.assertEqual({p.name for p in self.install['commands'].iterdir()}, {'google-chrome'})
+            self.assertEqual((self.install['commands']/'google-chrome').resolve(), ROOT/'x11/app-scale.py')
+
     def test_refresh_manages_only_supported_launchers(self):
         self.app('example-draw', 'libgtk-3.so.0')
         self.app('user-command', 'libQt6Gui.so.6')

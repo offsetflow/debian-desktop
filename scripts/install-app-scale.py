@@ -74,9 +74,9 @@ def install_jbr_scale(launch):
         return
 
 
-def system_app(name, executable=None, bindir=SYSTEM_BIN):
+def system_app(name, bindir=SYSTEM_BIN):
     cmd = commands / name
-    if not os.access(bindir / (executable or name), os.X_OK):
+    if not os.access(bindir / name, os.X_OK):
         return False
     if os.path.lexists(cmd) and not (cmd.is_symlink() and cmd.readlink() == handler):
         print(f"keeping custom launcher: {cmd}")
@@ -173,7 +173,6 @@ def refresh(entries=APPLICATIONS, bindir=SYSTEM_BIN, *, install=False):
             new.write_text(data)
             new.replace(target)
     enabled = {name for name in SYSTEM.keys() | detected.keys() if system_app(name, bindir=bindir)}
-    system_app("chrome-h1", "google-chrome", bindir)
     for src in sorted(entries.glob("*.desktop")):
         if install or not os.path.lexists(applications / src.name):
             desktop(src, enabled, bindir, detected)

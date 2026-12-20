@@ -69,7 +69,7 @@ cd ~/workspace/personal/debian-desktop
 
 | 应用 | 工作方式与限制 |
 | --- | --- |
-| ChatGPT、Google Chrome、chrome-h1、MarkText、Spotify | `x11/chromium-scale.c` 在目标进程内提供每块屏幕的 GTK3 逻辑坐标和比例。Chromium 自行重绘工具栏和内容。模块使用 GTK 3.24.49 的内部布局，启动前检查版本、类型大小。未安装或版本不匹配时按启动屏幕缩放。 |
+| ChatGPT、Google Chrome、MarkText、Spotify | `x11/chromium-scale.c` 在目标进程内提供每块屏幕的 GTK3 逻辑坐标和比例。Chromium 自行重绘工具栏和内容。模块使用 GTK 3.24.49 的内部布局，启动前检查版本、类型大小。未安装或版本不匹配时按启动屏幕缩放。 |
 | Thunar、Zathura、FlClash、LocalSend、Memory Analyzer | `x11/gtk-window-scale.c` 监听 dwm 的 `_DWM_LUMEN_V1` 工作区变化。Thunar 的文件窗口分别使用独立的 GDK 连接，可同时显示在不同屏幕上。其他 GTK3 窗口共用所属连接的比例，附属对话框跟随主窗口。 |
 | 音量控制 pavucontrol | `x11/pavucontrol-scale.c` 只为这个 GTK4 程序启用 GIO 模块，按主窗口所在屏幕调整尺寸。 |
 | Fcitx5 配置及其他 Qt 入口 | 用启动时连接的输出名设置 `QT_SCREEN_SCALE_FACTORS`。只接内屏启动、之后再插外屏的情况可能需重启应用。 |
@@ -82,8 +82,6 @@ cd ~/workspace/personal/debian-desktop
 ### 应用入口
 
 - 标准网页和 HTML 文件默认使用 Google Chrome，`codex://` 保留给 ChatGPT。应用入口生成器对只含常规字符的可执行路径省去双引号，避免本机 xdg-utils 1.2.1 把引号当作文件名的一部分。保留需要引号的路径和原有启动参数。运行 `xdg-settings check default-web-browser google-chrome.desktop` 应返回 `yes`。用 `python3 -B tests/browser_entries_test.py` 在临时目录验证网页与自定义协议。
-- 用 `Alt + P` 输入 `chrome-h1` 打开独立 Chrome。它与日常 Chrome 一样跟随屏幕缩放，使用 FlClash 的本机 SOCKS5 端口 `127.0.0.1:7890`，仅对该实例关闭 HTTP/2。先确认 FlClash 已运行。可在终端执行 `chrome-h1 https://github.com/`。不改变系统代理、节点、默认浏览器或其他应用的网络设置。
-- `chrome-h1` 的登录状态、扩展和缓存与日常 Chrome 分开。资料目录默认为 `~/.config/google-chrome-h1`，设置 `XDG_CONFIG_HOME` 时位于该目录下。首次启动需单独登录，后续启动会保留。关闭独立窗口后使用 `google-chrome` 即可回到日常入口。安装 Chrome 后运行 `scripts/install-app-scale.py` 可恢复命令，已有同名自定义入口会保留。
 - 系统桌面入口变化时自动刷新。要重新生成受管理的菜单、编译 JetBrains 适配器或登记手动安装的 IDE，运行 `./scripts/install-app-scale.py`。脚本在 `~/.local/bin/` 和 `~/.local/share/applications/` 中为已安装且受支持的程序生成入口，保留自定义命令和同名个人菜单。原有 JetBrains 和 Memory Analyzer 链接目标保存在 `~/.local/lib/debian-desktop/native/`。直接运行 `/usr/bin/spotify` 等厂商路径会跳过自动缩放。
 - FlClash 的自启动开关由应用自己管理。通过 `startx`、`dwm-right` 或 `dwm-left` 登录时，`x11/start-flclash.py` 读取已启用的 `~/.config/autostart/FlClash.desktop`，等顶栏出现后使用分屏缩放入口启动。顶栏未就绪时最多等待约 3 秒，窗口管理器照常启动。已在运行的客户端不会重复打开。关闭该自启动项后下次登录不再拉起。订阅和节点配置保留在用户目录。
 - FlClash 在 4K 屏打开时，dwm 将主窗口居中放在顶栏下的工作区，内容区为 2048×1360 物理像素。缩小每帧绘制的范围可以改善「+」菜单动画。按 `Alt + Shift + F` 可切回平铺，再按一次恢复居中浮窗。手动调整后，切换工作区保留当前尺寸和位置。移到内屏或拔掉外屏时跟随内屏布局，移回 4K 屏重新居中。窗口内容随目标屏幕调整比例。

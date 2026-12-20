@@ -20,7 +20,7 @@ class LaunchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             env = {'HOME': td, 'PATH': '/usr/bin:/bin'}
             for name, adapter in [('google-chrome', 'chromium-monitor'), ('flameshot', 'screenshot'),
-                                  ('chrome-h1', 'chromium-monitor'), ('not-registered', None)]:
+                                  ('google-chrome-stable', 'chromium-monitor'), ('not-registered', None)]:
                 out = subprocess.check_output([sys.executable, '-B', ROOT/'x11/app-scale.py',
                                                '--explain', name], env=env, text=True)
                 plan = json.loads(out)

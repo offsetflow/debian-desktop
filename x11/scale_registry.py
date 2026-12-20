@@ -143,5 +143,5 @@ def entry_command(path, bindir):
 def discover(entries=APPLICATIONS, bindir=SYSTEM_BIN):
     """New visible desktop entries, excluding all explicitly registered exceptions."""
     names = {entry_command(path, bindir) for path in entries.glob('*.desktop')}
-    return {name: kind for name in sorted(names - {None, 'chrome-h1'} - SYSTEM.keys() - LOCAL.keys())
+    return {name: kind for name in sorted(names - {None} - SYSTEM.keys() - LOCAL.keys())
             if (kind := detect(bindir/name))}

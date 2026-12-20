@@ -8,7 +8,6 @@
 |---|---|
 | `Alt + Shift + Enter` | 打开 `st` 终端 |
 | `Alt + P` | 打开 `dmenu` 程序启动器 |
-| `Alt + P` → `chrome-h1` → 回车 | 打开独立 Chrome，经 FlClash 访问，关闭 HTTP/2。日常浏览器仍用 `google-chrome` |
 | `Alt + E` | 打开 `Thunar` 文件管理器 |
 | `Alt + Shift + A` | 用 Flameshot 框选截图，按回车复制到剪贴板 |
 | `Alt + Shift + P` | 选择 Mihomo 策略组和节点 |
