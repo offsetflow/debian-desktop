@@ -3,9 +3,17 @@
 xrandr_bin="${XRANDR_BIN:-xrandr}"
 monitor="${MONITOR:-}"
 
+# 保留外屏的高亮校正。直接使用 --brightness 会替换整张曲线并引起偏色。
+if [ "$monitor" = HDMI-0 ] && [ -z "${XRANDR_BIN:-}" ]; then
+    base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    /usr/bin/python3 -B "$base/../x11/hdmi_levels.py" "${1:-get}" && exit 0
+    # 只有不适用时才回到通用控制。插拔期间读写失败时不改其他屏幕。
+    [ "$?" -eq 3 ] || exit 0
+fi
+
 current_brightness() {
     [ -n "$monitor" ] || return 1
-    "$xrandr_bin" --verbose 2>/dev/null | awk -v target="$monitor" '
+    "$xrandr_bin" --current --verbose 2>/dev/null | awk -v target="$monitor" '
         $1 == target && $2 == "connected" {
             active = 1
             next

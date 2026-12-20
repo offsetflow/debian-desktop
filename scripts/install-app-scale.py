@@ -1,10 +1,14 @@
 #!/usr/bin/python3 -B
 """Link user-level launchers. Leave the installed applications untouched."""
+import json
 import os
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 home = Path.home()
 commands = home / ".local/bin"
@@ -12,6 +16,9 @@ native = home / ".local/lib/debian-desktop/native"
 applications = home / ".local/share/applications"
 handler = Path(__file__).resolve().parents[1] / "x11/app-scale.py"
 stamp = "X-DebianDesktop-Scale=true"
+sys.path.insert(0, str(handler.parent))
+from scale_registry import (APPLICATIONS, EXEC, LOCAL, SYSTEM, SYSTEM_BIN,
+                            discover, entry_command, index_path, system_name)
 
 
 def link(dest, target):
@@ -45,9 +52,31 @@ def local_app(name):
         link(cmd, handler)
 
 
-def system_app(name):
+def install_jbr_scale(launch):
+    # Use only the compiler bundled with a supported IDE. No global JDK needed.
+    src = handler.with_name("DwmScale.java")
+    jar = launch["AGENT"]
+    for name in launch["IDE"]:
+        exe = native / name
+        if not exe.is_file() or not launch["supported_jbr"](exe):
+            continue
+        compiler = exe.resolve().parent.parent / "jbr/bin/javac"
+        if not os.access(compiler, os.X_OK):
+            continue
+        with TemporaryDirectory(dir=jar.parent) as tmp:
+            subprocess.run([compiler, "-proc:none", "-d", tmp, src], check=True)
+            target = Path(tmp) / jar.name
+            with ZipFile(target, "w") as output:
+                output.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nPremain-Class: DwmScale\n\n")
+                output.write(Path(tmp) / "DwmScale.class", "DwmScale.class")
+            target.chmod(0o644)
+            target.replace(jar)
+        return
+
+
+def system_app(name, executable=None, bindir=SYSTEM_BIN):
     cmd = commands / name
-    if not os.access("/usr/bin/" + name, os.X_OK):
+    if not os.access(bindir / (executable or name), os.X_OK):
         return False
     if os.path.lexists(cmd) and not (cmd.is_symlink() and cmd.readlink() == handler):
         print(f"keeping custom launcher: {cmd}")
@@ -56,7 +85,7 @@ def system_app(name):
     return True
 
 
-def desktop(src, enabled):
+def desktop(src, enabled, bindir=SYSTEM_BIN, detected=()):
     target = applications / src.name
     if not src.is_file():
         return
@@ -64,20 +93,28 @@ def desktop(src, enabled):
     if "Terminal=true" in raw or "DBusActivatable=true" in raw:
         return
     def replace(match):
-        exe = Path(match[1])
-        if exe.name not in enabled:
+        name = system_name(match, bindir)
+        if name not in enabled:
             return match[0]
-        if exe.is_absolute() and exe.resolve() != (Path("/usr/bin") / exe.name).resolve():
-            return match[0]
-        return f'Exec="{commands / exe.name}"'
-    data = re.sub(r'(?m)^Exec=([^\s"\x27]+)', replace, raw)
+        # xdg-utils 1.2.1 passes quotes to command -v literally. Quote only
+        # when the executable path requires it, leaving arguments untouched.
+        path = str(commands / name)
+        if re.fullmatch(r"[A-Za-z0-9_./+-]+", path):
+            return f"Exec={path}"
+        return f'Exec="{path}"'
+    data = EXEC.sub(replace, raw)
     if data == raw:
         return
     if target.is_symlink() or (target.exists() and stamp not in target.read_text().splitlines()):
         print(f"keeping custom desktop file: {target}")
         return
     # Preserve actions, file/URL placeholders and translations from the vendor.
-    data = data.replace("[Desktop Entry]\n", "[Desktop Entry]\n" + stamp + "\n", 1)
+    fields = stamp + "\n"
+    name = entry_command(src, bindir)
+    if name in detected and not re.search(r"(?m)^TryExec=", raw):
+        # Hide generated entries if the corresponding package is uninstalled.
+        fields += f"TryExec={bindir / name}\n"
+    data = data.replace("[Desktop Entry]\n", "[Desktop Entry]\n" + fields, 1)
     # LocalSend supplies its package release here, but the desktop field is
     # reserved for the freedesktop entry format. Omit it in our generated copy.
     if src.name == "localsend_app.desktop":
@@ -117,16 +154,42 @@ def extra_entries(enabled):
             link(dest, handler.with_name("thunar-scale.conf"))
 
 
+def refresh(entries=APPLICATIONS, bindir=SYSTEM_BIN, *, install=False):
+    """Register system applications. The login/package path never rebuilds IDEs."""
+    detected = discover(entries, bindir)
+    for name in list(detected):
+        cmd = commands / name
+        if ((os.path.lexists(cmd) and not (cmd.is_symlink() and cmd.readlink() == handler))
+                or (Path('/usr/local/bin') / name).exists()):
+            del detected[name]
+
+    # Publish the lookup before linking any new names. No ELF probes at launch.
+    target = index_path()
+    data = json.dumps(detected, sort_keys=True, indent=2) + "\n"
+    if not target.exists() or target.read_text() != data:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent) as tmp:
+            new = Path(tmp) / target.name
+            new.write_text(data)
+            new.replace(target)
+    enabled = {name for name in SYSTEM.keys() | detected.keys() if system_app(name, bindir=bindir)}
+    system_app("chrome-h1", "google-chrome", bindir)
+    for src in sorted(entries.glob("*.desktop")):
+        if install or not os.path.lexists(applications / src.name):
+            desktop(src, enabled, bindir, detected)
+    if install:
+        if not (entries / "spotify.desktop").exists():
+            desktop(Path("/usr/share/spotify/spotify.desktop"), enabled, bindir)
+        extra_entries(enabled)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--refresh"]):
+        raise SystemExit("usage: install-app-scale.py [--refresh]")
     if not os.access(handler, os.X_OK):
         raise SystemExit(f"missing executable {handler}")
-    for app in ("clion", "idea", "MemoryAnalyzer"):
-        local_app(app)
-    registry = runpy.run_path(str(handler))["SYSTEM_APPS"]
-    enabled = {name for name in sorted(registry) if system_app(name)}
-    system = Path("/usr/share/applications")
-    for src in sorted(system.glob("*.desktop")):
-        desktop(src, enabled)
-    if not (system / "spotify.desktop").exists():
-        desktop(Path("/usr/share/spotify/spotify.desktop"), enabled)
-    extra_entries(enabled)
+    if not sys.argv[1:]:
+        for app in LOCAL:
+            local_app(app)
+        install_jbr_scale(runpy.run_path(str(handler)))
+    refresh(install=not sys.argv[1:])

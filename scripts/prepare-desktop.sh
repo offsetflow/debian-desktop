@@ -18,6 +18,9 @@ x11_runtime=(
     # xev 监听显示器插拔，xprop 用于检查窗口和还原 CAVA 全屏状态。
     x11-utils
     dbus-x11
+    # 浏览器和 FlClash 等应用通过 GTK Portal 选择文件和目录。
+    xdg-desktop-portal
+    xdg-desktop-portal-gtk
 )
 
 # 桌面运行依赖：状态栏、中文输入法、现代音频栈、蓝牙与蓝牙音频、音量控制、
@@ -27,6 +30,7 @@ x11_runtime=(
 # Markdown 浏览器预览的 xdg-open 和通用 Neovim 编辑环境。
 desktop_runtime=(
     polybar
+    network-manager
     dunst
     gsimplecal
     python3-gi
@@ -34,6 +38,8 @@ desktop_runtime=(
     gir1.2-gtk-3.0
     fcitx5
     fcitx5-chinese-addons
+    # Polybar 输入法状态的右键设置入口。
+    fcitx5-config-qt
     pipewire
     pipewire-pulse
     wireplumber
@@ -88,6 +94,8 @@ build_tools=(
     autoconf
     automake
     build-essential
+    # readelf 在安装或刷新桌面入口时辨认 GTK 和 Qt，不执行被检测的程序。
+    binutils
     git
     curl
     ca-certificates
@@ -102,6 +110,8 @@ kernel_graphics=(
     linux-image-amd64
     linux-headers-amd64
     nvidia-driver
+    # 外屏高亮校正前查询 NVIDIA 实际输出的色彩格式和范围。
+    nvidia-settings
 )
 
 # i3lock-color 源码编译依赖；上游不在 Debian 官方仓库中，由固定版本的
@@ -123,9 +133,25 @@ suckless_headers=(
     libx11-dev
     libxft-dev
     libxinerama-dev
+    # GTK3 Portal 和应用分屏缩放模块的编译头文件，包含音量面板所需的 GLib、GIO。
+    libgtk-3-dev
     libxrender-dev
     # xwinwrap 编译需要的 X Shape 扩展头文件。
     libxext-dev
+)
+
+# 仅编译用户级 Fcitx5 X11 候选框，复用系统输入引擎和词库。
+fcitx_headers=(
+    patch
+    xz-utils
+    libfcitx5core-dev
+    fcitx5-modules-dev
+    libfmt-dev
+    libpango1.0-dev
+    libgdk-pixbuf-2.0-dev
+    libxcb-icccm4-dev
+    libxcb-ewmh-dev
+    libxcb-keysyms1-dev
 )
 
 # Lumen 和顶栏交互组件共用的 XCB、OpenGL 与字体开发依赖。
@@ -168,6 +194,7 @@ sudo apt-get install --no-install-recommends -y \
     "${build_tools[@]}" \
     "${kernel_graphics[@]}" \
     "${suckless_headers[@]}" \
+    "${fcitx_headers[@]}" \
     "${picom_headers[@]}" \
     "${i3lock_color_headers[@]}"
 

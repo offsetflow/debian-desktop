@@ -22,9 +22,24 @@ mkdir -p \
     "$test_bin"
 
 cp "$repo_dir/x11/"{xinitrc,start-flclash.py} "$test_repo/x11/"
+mkdir -p "$test_repo/fcitx5" "$test_root/system-ui"
+cp "$repo_dir/fcitx5/launch.sh" "$test_repo/fcitx5/"
+touch "$test_root/system-ui/libclassicui.so"
+cat >"$test_bin/dpkg-query" <<'EOF'
+#!/bin/sh
+case "$1" in
+    -W) echo 5.1.12-2 ;;
+    -L) echo "$HOME/../system-ui/libclassicui.so" ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$test_bin/dpkg-query"
+unset FCITX_ADDON_DIRS
+unset DWM_FCITX_NO_TRAY
 export XDG_CONFIG_HOME="$test_home/.config" XDG_RUNTIME_DIR="$test_root/runtime"
 export DISPLAY=:flclash-fixture
-mkdir -p "$XDG_CONFIG_HOME/autostart" "$XDG_RUNTIME_DIR"
+mkdir -p "$XDG_CONFIG_HOME/autostart" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/systemd/user"
+touch "$XDG_CONFIG_HOME/systemd/user/debian-desktop-scale.path"
 
 for script in \
     "$test_repo/x11/setup-monitors.sh" \
@@ -53,6 +68,8 @@ chmod +x "$test_bin/dbus-update-activation-environment"
 cat >"$test_bin/systemctl" <<'EOF'
 #!/bin/sh
 case "$*" in
+    '--user --no-block start debian-desktop-scale.path debian-desktop-scale.service')
+        printf 'scale\n' >>"$HOME/scale.log" ;;
     '--user --quiet is-failed xdg-desktop-portal-gtk.service')
         printf 'check\n' >>"$HOME/portal.log"
         test -e "$HOME/portal-failed" ;;
@@ -66,6 +83,8 @@ chmod +x "$test_bin/systemctl"
 cat >"$test_bin/fcitx5" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >>"$FCITX_LOG"
+printf '%s\n' "${FCITX_ADDON_DIRS:-system}" >>"$HOME/ime-paths"
+printf '%s\n' "${DWM_FCITX_NO_TRAY:-0}" >>"$HOME/ime-tray"
 EOF
 chmod +x "$test_bin/fcitx5"
 
@@ -123,6 +142,9 @@ run_client
 [[ $(cat "$test_home/flclash.log") == '--test|one argument' ]]
 
 rm "$test_home/portal-failed"
+ime_dir="$test_home/.local/lib/debian-desktop/fcitx5/5.1.12-2"
+mkdir -p "$ime_dir"
+touch "$ime_dir/libclassicui.so"
 : >"$test_home/.Xresources"
 env \
     HOME="$test_home" \
@@ -139,6 +161,13 @@ if [[ $(grep -Fxc -- "-rd" "$fcitx_log") -ne 2 ]]; then
     echo "xinitrc did not replace stale fcitx5 for every X session" >&2
     exit 1
 fi
+[[ $(head -1 "$test_home/ime-paths") == system ]]
+[[ $(tail -1 "$test_home/ime-paths") == "$ime_dir:$test_home/../system-ui" ]]
+! grep -q '^FCITX_ADDON_DIRS=' "$captured_env"
+[[ $(cat "$test_home/ime-tray") == $'0\n1' ]]
+! grep -q '^DWM_FCITX_NO_TRAY=' "$captured_env"
+
+[[ $(cat "$test_home/scale.log") == $'scale\nscale' ]]
 
 assert_env() {
     expected=$1

@@ -34,6 +34,10 @@ def bar_id(monitor):
     return int(m[1],16) if m else 0
 
 
+class PanelNotReady(RuntimeError):
+    """The bar and dwm have not yet published matching monitor geometry."""
+
+
 class Panel:
     def __init__(self, bar):
         self.bar = bar
@@ -44,14 +48,25 @@ class Panel:
         if not (esc and bar):
             raise RuntimeError('Missing primary bar or keyboard mapping')
         self.fd = self.lib.panel_open(bar, esc)
-        if self.fd < 0:
-            raise RuntimeError('Cannot observe the primary panel')
+        try:
+            if self.fd < 0:
+                raise PanelNotReady('Cannot observe the primary panel')
+            self.bind_monitor()
+        except Exception:
+            self.lib.panel_close()
+            raise
+
+    def bind_monitor(self):
         self.check = self.first(WM_CHECK)
         self.drain = None
         if not self.check or self.prop(WM_NAME,self.check).strip(b'\0') != b'dwm':
-            raise RuntimeError('Expected a dwm session')
-        rect = self.frame(bar)
+            raise PanelNotReady('Expected a dwm session')
+        rect = self.frame(self.bar)
+        if not rect:
+            raise PanelNotReady('Primary panel disappeared')
         monitor = Gdk.Display.get_default().get_monitor_at_point(*rect.center)
+        if not monitor:
+            raise PanelNotReady('Missing monitor')
         geo = monitor.get_geometry()
         self.area = Box(rect.x,rect.y+rect.h,rect.w,geo.y+geo.height-rect.y-rect.h)
         self.bounds = rect
@@ -63,7 +78,7 @@ class Panel:
                            if points[2*i] == rect.x
                            and geo.y <= points[2*i+1] < geo.y + geo.height),None)
         if self.start is None or self.area.h < 200:
-            raise RuntimeError('Unrecognized dwm monitor geometry')
+            raise PanelNotReady('Unrecognized dwm monitor geometry')
 
     def prop(self, key, win=0):
         size = 512 if win else 16384

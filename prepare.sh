@@ -20,9 +20,12 @@ printf '%s\n' "==> 3/9 安装 mise"
 printf '%s\n' "==> 4/9 编译并安装 dwm、st、dmenu"
 "$repo_dir/scripts/install-suckless.sh"
 
-printf '%s\n' "==> 5/9 编译并安装 Lumen 和顶栏交互组件"
+printf '%s\n' "==> 5/9 编译并安装 Lumen、顶栏、应用缩放、GTK Portal 和 Fcitx5 组件"
 "$repo_dir/scripts/install-picom.sh"
 "$repo_dir/scripts/install-polybar.sh"
+"$repo_dir/scripts/install-portal-scale.sh"
+"$repo_dir/scripts/install-app-scale-modules.sh"
+"$repo_dir/scripts/install-fcitx5-scale.sh"
 
 # 视频动态壁纸所需的轻量 X11 窗口包装器。
 "$repo_dir/scripts/install-xwinwrap.sh"

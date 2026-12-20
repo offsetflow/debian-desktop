@@ -84,7 +84,10 @@ run_update() {
 
 run_update >"$test_root/proxy.out"
 
-grep -Fqx 'mihomo-start' "$command_log"
+if grep -Fq 'mihomo-start' "$command_log"; then
+    echo 'proxy update unexpectedly started Mihomo' >&2
+    exit 1
+fi
 grep -Fqx 'sudo -v' "$command_log"
 grep -Fq 'apt-get -o Acquire::Retries=3 -o Acquire::http::Proxy=http://127.0.0.1:7890 -o Acquire::https::Proxy=http://127.0.0.1:7890 update' "$command_log"
 grep -Fq 'install --no-install-recommends linux-image-amd64 linux-headers-amd64 nvidia-driver' "$command_log"

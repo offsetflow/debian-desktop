@@ -21,7 +21,7 @@ mod('p')
 until(lambda: windows('dmenu'))
 wait(.32)
 shot('dmenu')
-assert prop(None,'_NET_DESKTOP_NAMES').count('Terminal') == 2
+assert prop(None,'_NET_DESKTOP_NAMES').count('   Term  ') == 2
 combo('Escape')
 until(lambda: not windows('dmenu'))
 previous = active()
@@ -47,6 +47,7 @@ click(635,18)
 until(lambda: windows('DesktopCalendar'), 3)
 wait(.6)
 assert windows('DesktopCalendar')[0][3] > 100
+assert windows('DesktopCalendar')[0][4] == 47
 shot('calendar')
 combo('Escape')
 until(lambda: not windows('DesktopCalendar'))
@@ -64,6 +65,7 @@ subprocess.run([ui/'notification-center.sh', 'toggle'], check=True)
 until(lambda: windows('DesktopNotificationCenter'), 3)
 wait(.75)
 assert windows('DesktopNotificationCenter')[0][3] > 600
+assert windows('DesktopNotificationCenter')[0][4] == 47
 shot('center')
 combo('Escape')
 until(lambda: not windows('DesktopNotificationCenter'))

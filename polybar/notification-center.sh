@@ -62,7 +62,7 @@ archive_displayed_notifications
 if "$PYTHON_BIN" -c 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); from gi.repository import PangoCairo' \
     >/dev/null 2>&1
 then
-    nohup "$PYTHON_BIN" "$POPUP" "$PID_FILE" </dev/null >>"$LOG_FILE" 2>&1 &
+    nohup "$PYTHON_BIN" -B "$POPUP" "$PID_FILE" </dev/null >>"$LOG_FILE" 2>&1 &
     exit 0
 fi
 

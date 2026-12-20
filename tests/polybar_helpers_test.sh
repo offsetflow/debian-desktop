@@ -23,7 +23,7 @@ log="$tmpdir/actions.log"
 
 cat >"$tmpdir/xrandr" <<'FAKE_XRANDR'
 #!/bin/sh
-if [ "$1" = "--verbose" ]; then
+if [ "$*" = "--current --verbose" ]; then
     printf '%s\n' "HDMI-0 connected primary 1920x1080+0+0"
     printf '\tBrightness: %s\n' "${XRANDR_BRIGHTNESS:-0.75}"
     printf '%s\n' "DP-2 connected 1920x1080+1920+0"
@@ -58,6 +58,8 @@ printf '%s\n' "${FCITX_STATE:-1}"
 FAKE_FCITX
 chmod +x "$tmpdir/fcitx5-remote"
 
+output="$(FCITX_REMOTE_BIN="$tmpdir/fcitx5-remote" FCITX_STATE=0 ACTION_LOG="$log" "$input_method" status)"
+[ "$output" = "" ] || fail "no input context should show the keyboard icon"
 output="$(FCITX_REMOTE_BIN="$tmpdir/fcitx5-remote" FCITX_STATE=1 ACTION_LOG="$log" "$input_method" status)"
 [ "$output" = "EN" ] || fail "inactive fcitx should show EN"
 output="$(FCITX_REMOTE_BIN="$tmpdir/fcitx5-remote" FCITX_STATE=2 ACTION_LOG="$log" "$input_method" status)"

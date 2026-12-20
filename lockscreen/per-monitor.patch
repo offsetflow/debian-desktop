@@ -11,8 +11,8 @@
 +            /* This changes only the Cairo drawing coordinates for this head. */
 +            const int pw = xr_resolutions[current_screen].width;
 +            const int ph = xr_resolutions[current_screen].height;
-+            const double zoom = ((pw >= 3840 && ph >= 2160) ||
-+                                 (ph >= 3840 && pw >= 2160)) ? 1.5 : 1.0;
++            const int scale = desktop_output_scale(pw, ph);
++            const double zoom = scale > 1 ? 1.5 : 1.0;
 +            const double screen_scale = scaling_factor * zoom;
 +            cairo_save(ctx);
 +            cairo_scale(ctx, zoom, zoom);

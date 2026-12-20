@@ -45,6 +45,7 @@ static char text[BUFSIZ] = "";
 static char *embed;
 static int bh, mw, mh;
 static int accent = 3;
+static int hidecursor;
 static int inputw = 0, promptw;
 static int lrpad; /* sum of left and right padding */
 static size_t cursor;
@@ -261,7 +262,7 @@ drawmenu(void)
 	drw_text(drw, x, 0, w, bh, lrpad / 2, text, 0);
 
 	curpos = TEXTW(text) - TEXTW(&text[cursor]);
-	if ((curpos += lrpad / 2 - 1) < w) {
+	if (!hidecursor && (curpos += lrpad / 2 - 1) < w) {
 		drw_setscheme(drw, scheme[SchemeInput]);
 		drw_rect(drw, x + curpos, 2 + (bh - fh) / 2,
 		         2, fh - 4, 1, 0);
@@ -966,7 +967,7 @@ setup(void)
 static void
 usage(void)
 {
-	die("usage: dmenu [-bFcfiv] [-l lines] [-h height] [-p prompt] [-fn font]\n"
+	die("usage: dmenu [-bFcfiv] [-no-cursor] [-l lines] [-h height] [-p prompt] [-fn font]\n"
 	    "             [-m monitor] [-bw width] [-nb color] [-nf color]\n"
 	    "             [-sb color] [-sf color] [-nhb color] [-nhf color]\n"
 	    "             [-shb color] [-shf color] [-ob color] [-of color]\n"
@@ -989,6 +990,8 @@ main(int argc, char *argv[])
 			centered = 0;
 		} else if (!strcmp(argv[i], "-c")) /* centers dmenu on the screen */
 			centered = 1;
+		else if (!strcmp(argv[i], "-no-cursor"))
+			hidecursor = 1;
 		else if (!strcmp(argv[i], "-F"))   /* disables fuzzy matching */
 			fuzzy = 0;
 		else if (!strcmp(argv[i], "-f"))   /* grabs keyboard before reading stdin */

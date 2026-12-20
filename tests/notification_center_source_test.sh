@@ -46,8 +46,10 @@ grep -Eq '^[[:space:]]*width[[:space:]]*=[[:space:]]*320$' "$dunstrc" \
     || fail "Dunst notifications should use a compact width"
 grep -Eq '^[[:space:]]*height[[:space:]]*=[[:space:]]*\(0,[[:space:]]*130\)$' "$dunstrc" \
     || fail "Dunst notifications should cap long content at a compact height"
-grep -Eq '^[[:space:]]*scale[[:space:]]*=[[:space:]]*1$' "$dunstrc" \
-    || fail "Dunst should not enlarge notifications with auto-detected DPI scaling"
+grep -Eq '^[[:space:]]*scale[[:space:]]*=[[:space:]]*0$' "$dunstrc" \
+    || fail "Dunst should allow automatic notification scaling"
+grep -Eq '^[[:space:]]*per_monitor_dpi[[:space:]]*=[[:space:]]*true$' "$dunstrc" \
+    || fail "Dunst should use each monitor's physical DPI"
 grep -Eq '^[[:space:]]*corner_radius[[:space:]]*=[[:space:]]*14$' "$dunstrc" \
     || fail "Dunst notifications should use compact rounded cards"
 grep -Eq '^[[:space:]]*background[[:space:]]*=[[:space:]]*"#122135DB"$' "$dunstrc" \

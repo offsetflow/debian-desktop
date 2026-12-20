@@ -126,7 +126,7 @@ wait(.55)
 print('workspace labels:',panel.tags(),'marker',panel.underline(),flush=True)
 cur=active()
 assert len(order())==3
-move(left+204,18)
+move(left+panel.underline()[1]+15,18)
 wait(.09)
 assert not shown('Workspace')
 peek=ready('Workspace')
@@ -152,7 +152,7 @@ wait(.6)
 assert panel.first(1)==panel.start and len(order())==3
 print('PASS: multi-window preview and pointer-leave dismissal',flush=True)
 current=active()
-music_x=left+panel.underline()[1]+30+24
+music_x=left+panel.underline()[1]+31+24
 shot('music-location')
 click(music_x,18)
 box=ready('Player')

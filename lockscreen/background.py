@@ -8,9 +8,12 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
 
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent
+sys.path.insert(0, str(BASE/'x11'))
+from scale_policy import output_scale
 STATE = Path(os.getenv('XDG_STATE_HOME') or Path.home()/'.local/state')/'debian-desktop'
 
 
@@ -40,7 +43,7 @@ def monitors():
 
 
 def uhd(w, h):
-    return max(w, h) >= 3840 and min(w, h) >= 2160
+    return output_scale(w, h) > 1
 
 
 def overlay(rects, width, height, unit):
@@ -126,7 +129,8 @@ def main():
     if cache.is_symlink() or cache.stat().st_uid!=os.getuid() or cache.stat().st_mode & 0o077:
         raise RuntimeError("private runtime directory required")
     meta=source.stat()
-    signature=(str(source),meta.st_ino,meta.st_mtime_ns,meta.st_size,rects,Path(__file__).stat().st_mtime_ns)
+    signature=(str(source),meta.st_ino,meta.st_mtime_ns,meta.st_size,rects,Path(__file__).stat().st_mtime_ns,
+               [output_scale(w,h) for w,h,x,y in rects])
     key=hashlib.sha256(json.dumps(signature).encode()).hexdigest()
     target=cache/'wallpaper.png'
     stamp=cache/'key'

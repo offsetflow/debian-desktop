@@ -1,13 +1,16 @@
 # Debian 桌面维护
 
-桌面配置和源码集中在 `~/workspace/personal/debian-desktop`。从 TTY 执行 `startx` 或 `dwm-right` 时外接主屏位于右侧，`dwm-left` 将它放在左侧。保存工作后再退出会话。按 `Alt + Shift + Q` 会结束 X11 及其中的应用。
+桌面配置和源码集中在 `~/workspace/personal/debian-desktop`。从 TTY 执行 `startx` 或 `dwm-right` 时外接主屏位于右侧，`dwm-left` 将它放在左侧。保存工作后再退出会话。按 `Alt + Shift + Q` 在当前屏幕打开确认菜单。直接回车、Esc 或 15 秒不操作都会取消。按 ↓ 选中「退出桌面」再回车才会关闭当前 X11 会话及应用。菜单无法启动时保留会话。
+
+退出按键由 `suckless/dwm/dwm.c` 和 `x11/confirm-quit.sh` 共同处理。更新 dwm 后，下次正常登录 X11 时生效。用 `./tests/desktop/run.sh quit` 在隔离的双屏会话中验证，避免在工作桌面上测试退出。
 
 ## 目录和入口
 
 | 路径 | 主要职责 | 修改后如何生效 |
 | --- | --- | --- |
-| `x11/xinitrc`、`x11/setup-monitors.sh` | 显示器、壁纸、输入法、Lumen、通知、锁屏和最终的 dwm 进程 | 下次启动 X11 |
-| `x11/app-scale.py`、`scripts/install-app-scale.py` | 按启动屏幕选择缩放，维护用户命令和桌面入口 | 运行安装脚本，完全退出相应应用后再启动 |
+| `x11/xinitrc`、`x11/setup-monitors.sh`、`x11/monitors.py` | 显示器、壁纸、输入法、Lumen、通知、锁屏和最终的 dwm 进程 | 下次启动 X11 |
+| `x11/scale_policy.py`、`x11/scale_registry.py`、`x11/app-scale.py`、`scripts/install-app-scale.py` | 选择窗口缩放方式，维护用户命令和桌面入口 | 运行安装脚本，完全退出相应应用后再启动 |
+| `x11/portal-scale.c`、`x11/portal-scale.conf` | 为 GTK Portal 的文件选择、打开方式、打印设置等对话框选择屏幕比例 | 编译、部署后，关闭已有选择框再重载 GTK Portal |
 | `suckless/dwm/` | 布局和按键在 `config.def.h`，窗口状态在 `motion.h`，总览在 `overview.h`，顶栏协议在 `panel.h` | 运行 `scripts/install-suckless.sh` 后重新登录 |
 | `suckless/st/`、`suckless/dmenu/` | 终端和启动器，分别维护各自的 `config.def.h` | 同一安装脚本，新开窗口生效 |
 | `picom/picom.conf`、`picom/vendor/lumen/` | 合成配置、Lumen 源码和着色器。版本记录在 `picom/SOURCE_VERSION` | 改源码才需运行 `scripts/install-picom.sh`，下次登录加载 |
@@ -19,21 +22,103 @@
 
 窗口管理器向 Lumen 发布 `_DWM_LUMEN_V1`。更新 `picom/vendor/lumen/include/picom/dwm-motion.h` 后一起重编 dwm 和 Lumen。顶栏读取 `_DWM_LUMEN_CLIENT_V1`，用 `_DWM_LUMEN_SWAP_V1` 请求 dwm 换位。更新 `panel.h` 后一起重编 dwm 和顶栏组件。只有主屏注册手势和托盘，副屏有自己的工作区。
 
-当前默认采用左主右栈、55% 主区、5px 间距和 3px 蓝色焦点边框。Lumen 使用布帘拖动、10px 圆角和强度 6 的双重 Kawase 模糊。主屏的 20 根柱宽 3px、间距 2px，目标是每秒 40 帧。全屏 CAVA 使用独立配置。[快捷键速查](../KEYBINDINGS.md)
+当前默认采用左主右栈、55% 主区。Lumen 使用布帘拖动、分屏圆角和强度 6 的双重 Kawase 模糊。主屏 20 根频谱柱随顶栏字号缩放，目标是每秒 40 帧。全屏 CAVA 使用独立配置。[快捷键速查](../KEYBINDINGS.md)
 
 ## 4K 外屏和 1080p 内屏
 
-- 这台 R7000 与 VX2479-4K-HD 通过 HDMI 连接时，已确认稳定的模式为 **3840×2160、59.94Hz**。驱动首选的 60.00Hz 在这组设备上出现过黑屏。`x11/setup-monitors.sh` 仅在 HDMI 输出列出 4K 59.94Hz 时选择该时序。`x11/display-events.py` 随 X11 运行，在物理插拔时更新布局、顶栏、静态壁纸和锁屏缓存。拔掉外屏后内屏回到原点。
+- 这台 R7000 与 VX2479-4K-HD 通过 HDMI 连接时，已确认稳定的模式为 **3840×2160、59.94Hz**。驱动首选的 60.00Hz 在这组设备上出现过黑屏。`x11/setup-monitors.sh` 调用 `x11/monitors.py`，从当次 RandR 结果查找 4K 59.94Hz 的模式 ID，应用后核对输出和坐标。不要把当前 ID 写死，也不要在这台机器的 HDMI-0 上使用 `--auto`。连续三次无法取得安全布局时优先保留可用内屏。`x11/display-events.py` 随 X11 运行，在物理插拔时更新布局、顶栏、静态壁纸和锁屏缓存。拔掉外屏后内屏回到原点。模式列表晚到时可由同一接口的后续 RandR 事件恢复，异常见 `~/.cache/debian-desktop/displays.log`。
 - `xrandr --current` 中星号标识实际刷新率。右侧 4K 和左侧 1080p 在顶部对齐，合计画布为 5760×2160。主屏保留原生像素，不做全屏插值。
+- 登录或显示器重连后，`polybar/launch.sh` 调用 `x11/hdmi_levels.py`。仅当 HDMI-0 是独占输出的 VX2479-4K-HD、使用 4K 59.94 Hz 且 NVIDIA 实际输出 YCbCr 4:2:0 有限范围时，才加载已验证的高亮曲线。它让浅色底纹与纯白分开，不改显示模式或硬件背光。其他自定义校色保持原样。
+- 这台外屏的顶栏 100% 对应校正后的最高亮度，`xrandr` 读到约 0.93。滚轮每次调节 5 个百分点，保留中性灰。直接用 `xrandr --brightness` 会覆盖曲线，曾导致外屏发绿。在仓库根目录执行 `/usr/bin/python3 -B x11/hdmi_levels.py reset` 可临时还原，执行 `/usr/bin/python3 -B x11/hdmi_levels.py apply` 可重新启用。重新启动顶栏也会按输出条件自动检查。
 - 内屏与 4K 屏的终端字号分别是 16px 和 32px，正常平铺蓝框分别为 3px 和 5px，间距为 5px 和 8px，顶栏总高为 40px 和 60px。st 读取 dwm 的工作区域，跨屏时保留用户的相对缩放。dmenu 跟随启动屏幕，宽度分别为 680px 和 1360px。锁屏使用仓库补丁 `lockscreen/per-monitor.patch` 分屏绘制日期、时间和指示环，安装脚本在临时目录内应用补丁，不修改认证逻辑。
-- 在 **4K 屏启动用 200%，内屏启动用 100%**。把鼠标放在目标屏幕，用 `Alt + P` 输入 `spotify`、`google-chrome`、`idea` 或其他命令。多数 X11 应用只在首次启动时确定比例，拖动窗口或打开第二个窗口会沿用原有比例。要换屏幕比例，先从应用菜单完全退出，包括托盘后台进程，再从目标屏启动。
-- `x11/app-scale.py` 按启动屏幕设置进程参数。Spotify、Chrome、MarkText 和 ChatGPT 使用设备缩放参数，IDEA 和 CLion 使用 `x11/jetbrains-4k.vmoptions`，Thunar、音量控制、LocalSend、FlClash、Zathura 和 Memory Analyzer 等使用 GTK 缩放，Flameshot 和输入法配置工具使用 Qt 缩放。保留显式缩放参数、用户 VM 选项及全局 Xft DPI。
-- mpv、feh 和 nsxiv 只调整界面文字，保持视频、图片和壁纸的原始像素。nsxiv 启动时只更新默认的 `Nsxiv.bar.font` 资源。st 和 dmenu 的分屏逻辑在各自源码中，独立于 Python 启动入口。
-- 安装或更新应用后运行 `./scripts/install-app-scale.py`。脚本在 `~/.local/bin/` 和 `~/.local/share/applications/` 中为已安装且受支持的程序生成入口，保留自定义命令和同名个人菜单。原有 JetBrains 和 Memory Analyzer 链接目标保存在 `~/.local/lib/debian-desktop/native/`。直接运行 `/usr/bin/spotify` 等厂商路径会跳过自动缩放。
+
+### 缩放规则与自动登记
+
+正常使用仍通过 `Alt + P`、终端里的命令名或应用菜单启动。查看一个应用的来源、处理方式和鼠标所在屏幕，可在图形桌面终端执行以下命令。查询不会启动应用，也不会打印浏览器网址、启动参数或个人环境变量。
+
+```sh
+cd ~/workspace/personal/debian-desktop
+./x11/app-scale.py --scale
+./x11/app-scale.py --explain zathura
+./x11/app-scale.py --explain google-chrome
+```
+
+`managed` 表示该名称是否通过仓库启动器运行。`source` 为 `registered` 时使用仓库规则，`detected` 表示从系统软件识别，`unmanaged` 表示没有匹配的规则。`scale` 是鼠标所在完整屏幕的建议倍率。实际程序可以自行指定比例，也可能因模块不兼容而采用启动时的倍率。
+
+| 位置 | 职责 |
+| --- | --- |
+| `x11/scale_policy.py` | 每次启动读取一次显示器列表。用物理像素判断长边至少 3840 且短边至少 2160 的完整输出，横竖屏均按 2 倍。其余按 1 倍。Qt 按输出名关联比例。顶栏和锁屏装饰保留高分屏 1.5 倍的设计。 |
+| `picom/vendor/lumen/include/picom/dwm-motion.h` | 原生窗口收到的是扣除顶栏后的工作区。沿用 dwm 的尺寸容差，处理 3840×2100 等工作区。不得把整个 X11 桌面画布当成单块显示器。 |
+| `x11/scale_registry.py` | 固定规则、特殊程序及自动识别。显式规则优先。例如 Flameshot 按物理像素截图，pavucontrol 使用单独的 GTK4 模块。 |
+| `x11/app-scale.py` | 按适配器处理本次进程的参数和环境。清理来自父程序的自动值，保留用户显式指定的比例。 |
+| `scripts/install-app-scale.py` | 部署用户命令和菜单。轻量刷新模式只登记应用，不重编 JBR，不改 FlClash 自启动，不替换已有个人命令或菜单。 |
+
+**新安装的软件**　每次登录 dwm 时异步刷新一次。用户级 `debian-desktop-scale.path` 监听 `/usr/share/applications` 和菜单缓存的变化，有事件才运行一次 `debian-desktop-scale.service`。没有轮询进程。自动登记结果在 `~/.local/lib/debian-desktop/auto-scale.json`，由启动器读取，不要手工编辑。刷新时通过 `readelf` 检查直接依赖，不启动待识别的程序。
+
+- 处理可见的系统桌面入口。命令必须能对应到 `/usr/bin` 中同名的程序。直接链接 GTK3 的程序使用窗口缩放，GTK4 默认使用启动倍率，Qt 5/6 使用按屏幕名生成的比例。带明确 Electron 打包特征的程序仅使用公开的启动比例参数。仅经过验证的 Chromium 系应用才使用内部 GTK 布局适配。
+- 跳过终端程序、隐藏入口、D-Bus 激活入口、脚本包装器、混用多个框架或无法可靠识别的程序。Flatpak、AppImage、仅安装在个人目录的程序和直接使用绝对路径的启动方式不保证自动接入。
+- 需要特殊处理时，在 `scale_registry.py` 的 `SYSTEM` 中按命令名指定已有适配器，例如 `'example-viewer': 'gtk'` 强制仅使用启动倍率，`'example-viewer': 'native'` 保留应用自己的比例。修改后运行 `./scripts/install-app-scale.py --refresh`。已有窗口和驻留托盘的进程需要正常退出再打开。
+- 如果监听未运行，执行 `systemctl --user status debian-desktop-scale.path`。重新部署服务定义后可执行 `systemctl --user daemon-reload` 和 `systemctl --user start debian-desktop-scale.path debian-desktop-scale.service`。仅本次会话需停止自动刷新时执行 `systemctl --user stop debian-desktop-scale.path`。已经安装的入口继续可用。
+- 修改物理尺寸阈值后，按下文构建步骤更新 Chromium、Fcitx5 和锁屏。构建时从同一份策略生成临时 C/C++ 头文件。JetBrains 由启动器把阈值传给 agent。显示时序选择与 HDMI 色阶校正独立维护。
+
+### 跨屏缩放
+
+按 `Alt + Shift + ,` 或 `Alt + Shift + .` 移动当前窗口。支持的程序在 4K 屏按 **200%** 绘制，在内屏按 **100%** 绘制。移动后焦点可能留在原屏，先把鼠标移到目标窗口再按反向快捷键。两屏保持原生分辨率和刷新率，全局 Xft DPI 不变。
+
+首次安装或更新模块后，需要完全退出对应应用一次，包括托盘进程，再从 `Alt + P` 或用户菜单启动。之后跨屏无需重启。已经以 `--force-device-scale-factor=2` 运行的进程不会被强行关闭。手动指定的比例优先。
+
+| 应用 | 工作方式与限制 |
+| --- | --- |
+| ChatGPT、Google Chrome、chrome-h1、MarkText、Spotify | `x11/chromium-scale.c` 在目标进程内提供每块屏幕的 GTK3 逻辑坐标和比例。Chromium 自行重绘工具栏和内容。模块使用 GTK 3.24.49 的内部布局，启动前检查版本、类型大小。未安装或版本不匹配时按启动屏幕缩放。 |
+| Thunar、Zathura、FlClash、LocalSend、Memory Analyzer | `x11/gtk-window-scale.c` 监听 dwm 的 `_DWM_LUMEN_V1` 工作区变化。Thunar 的文件窗口分别使用独立的 GDK 连接，可同时显示在不同屏幕上。其他 GTK3 窗口共用所属连接的比例，附属对话框跟随主窗口。 |
+| 音量控制 pavucontrol | `x11/pavucontrol-scale.c` 只为这个 GTK4 程序启用 GIO 模块，按主窗口所在屏幕调整尺寸。 |
+| Fcitx5 配置及其他 Qt 入口 | 用启动时连接的输出名设置 `QT_SCREEN_SCALE_FACTORS`。只接内屏启动、之后再插外屏的情况可能需重启应用。 |
+| Flameshot 截图 | `Alt + Shift + A` 和托盘共用 X11 原生像素坐标。Flameshot 12 的选区横跨整张桌面，单独禁用自动缩放，避免 4K 画面偏到内屏或出现白块。手动设置的 Qt 比例仍然优先。 |
+| IDEA、CLion | `x11/DwmScale.java` 使用 IDE 自带的 javac 构建用户级 Java agent，只在内存中调整 JBR 的 X11 屏幕比例查询。当前支持 JBR 25.0.3+9-329.124 和 25.0.4+1-508.27。其他版本和自选运行时沿用启动屏幕配置。保留用户 VM 参数，不改 IDE 文件和项目 JDK。隐藏顶栏后如果两屏逻辑尺寸完全一致，个别对话框可能要调整窗口大小才重绘。 |
+| mpv、feh、nsxiv、zutty | mpv 使用自身的窗口比例调整屏幕文字，保留显式设置。后三者仍在启动时选字号。 |
+
+更新缩放模块时执行 `./scripts/install-app-scale-modules.sh` 和 `./scripts/install-app-scale.py`。前者使用 `prepare.sh` 已列出的 GTK3、GLib 和 X11 开发依赖。后者在存在支持的 IDE 时生成 `~/.local/lib/debian-desktop/dwm-jbr25.jar`。用 `./tests/desktop/run.sh apps` 可在隔离的双屏 dwm 会话检查启动参数、GTK 比例和跨屏快捷键。
+
+### 应用入口
+
+- 标准网页和 HTML 文件默认使用 Google Chrome，`codex://` 保留给 ChatGPT。应用入口生成器对只含常规字符的可执行路径省去双引号，避免本机 xdg-utils 1.2.1 把引号当作文件名的一部分。保留需要引号的路径和原有启动参数。运行 `xdg-settings check default-web-browser google-chrome.desktop` 应返回 `yes`。用 `python3 -B tests/browser_entries_test.py` 在临时目录验证网页与自定义协议。
+- 用 `Alt + P` 输入 `chrome-h1` 打开独立 Chrome。它与日常 Chrome 一样跟随屏幕缩放，使用 FlClash 的本机 SOCKS5 端口 `127.0.0.1:7890`，仅对该实例关闭 HTTP/2。先确认 FlClash 已运行。可在终端执行 `chrome-h1 https://github.com/`。不改变系统代理、节点、默认浏览器或其他应用的网络设置。
+- `chrome-h1` 的登录状态、扩展和缓存与日常 Chrome 分开。资料目录默认为 `~/.config/google-chrome-h1`，设置 `XDG_CONFIG_HOME` 时位于该目录下。首次启动需单独登录，后续启动会保留。关闭独立窗口后使用 `google-chrome` 即可回到日常入口。安装 Chrome 后运行 `scripts/install-app-scale.py` 可恢复命令，已有同名自定义入口会保留。
+- 系统桌面入口变化时自动刷新。要重新生成受管理的菜单、编译 JetBrains 适配器或登记手动安装的 IDE，运行 `./scripts/install-app-scale.py`。脚本在 `~/.local/bin/` 和 `~/.local/share/applications/` 中为已安装且受支持的程序生成入口，保留自定义命令和同名个人菜单。原有 JetBrains 和 Memory Analyzer 链接目标保存在 `~/.local/lib/debian-desktop/native/`。直接运行 `/usr/bin/spotify` 等厂商路径会跳过自动缩放。
 - FlClash 的自启动开关由应用自己管理。通过 `startx`、`dwm-right` 或 `dwm-left` 登录时，`x11/start-flclash.py` 读取已启用的 `~/.config/autostart/FlClash.desktop`，等顶栏出现后使用分屏缩放入口启动。顶栏未就绪时最多等待约 3 秒，窗口管理器照常启动。已在运行的客户端不会重复打开。关闭该自启动项后下次登录不再拉起。订阅和节点配置保留在用户目录。
+- FlClash 在 4K 屏打开时，dwm 将主窗口居中放在顶栏下的工作区，内容区为 2048×1360 物理像素。缩小每帧绘制的范围可以改善「+」菜单动画。按 `Alt + Shift + F` 可切回平铺，再按一次恢复居中浮窗。手动调整后，切换工作区保留当前尺寸和位置。移到内屏或拔掉外屏时跟随内屏布局，移回 4K 屏重新居中。窗口内容随目标屏幕调整比例。
+- 这条规则位于 `suckless/dwm/config.def.h` 的 `hidpifloats`，按 `WM_CLASS` 的类名和实例名精确匹配，排除对话框、附属窗口和固定尺寸窗口。可用 `./tests/desktop/run.sh apps` 验证。重新编译安装 dwm 后，下次正常登录加载新规则。
 - Thunar 的 D-Bus 启动使用 `x11/thunar-scale.conf`，首次安装后可执行 `systemctl --user daemon-reload` 刷新用户服务定义，已运行的应用会继续运行。
 - 如果在两次登录之间 GTK portal 因 X11 已退出而启动失败，登录脚本会在同步显示环境后异步重试。排查 FlClash 时用 `pgrep -x FlClash` 检查客户端，用 `ss -ltnp 'sport = :7890'` 核对本机监听进程是 FlClashCore。
-- 安装检查可用 `./scripts/check.sh --desktop`。想确认应用按哪个比例启动，执行 `./x11/app-scale.py --scale`，输出 2 或 1。可用 `./tests/display_events_test.sh` 在模拟插拔中验证时序选择和内屏恢复，不操作日常显示器。
+- 安装检查可用 `./scripts/check.sh --desktop`。想确认鼠标所在屏幕的目标比例，执行 `./x11/app-scale.py --scale`，输出 2 或 1。可用 `./tests/display_events_test.sh` 在模拟插拔中验证时序选择和内屏恢复，不操作日常显示器。
+
+## 文件选择器与共享对话框
+
+浏览器或 FlClash 可以把打开、保存文件等请求交给独立的 `xdg-desktop-portal-gtk` 服务。它不继承调用方的启动参数。用户级 systemd 配置仅为此服务加载 GTK3 模块，保留原生选择器、文件过滤、权限和 URI 返回流程。模块只在 dwm 的 X11 会话中工作，尊重显式的 `GDK_SCALE`。
+
+在弹窗创建时读取 dwm 当前焦点窗口的工作区域，没有可用窗口时使用鼠标所在屏幕。4K 弹窗通过单独的 GTK 显示连接按 2 倍绘制，内屏仍用 1 倍，两边可同时打开。比例在打开时确定，跨屏拖动已打开的对话框不会重新缩放。应用自己绘制的窗口由应用侧控制，顶栏和全局 Xft DPI 不受影响。
+
+使用 `libgtk-3-dev` 和现有 X11 开发头文件编译。按下面的步骤安装、部署后执行 `systemctl --user daemon-reload`。重启后端会取消未完成的请求，确认文件框和打印框均已关闭后，可用 `systemctl --user restart xdg-desktop-portal-gtk.service` 让模块即时生效。不需要退出 dwm。用 `./tests/desktop/run.sh portal` 在隔离双屏上验证。
+
+## Fcitx5 分屏候选框
+
+在 X11 会话中，拼音候选框根据输入光标所在的显示器决定字号。横向 3840×2160、纵向 2160×3840 及以上的屏幕使用至少 192 DPI，内屏沿用原有 DPI。候选框已打开时，输入光标跨屏会重新排版。同屏移动沿用原有的定位逻辑。字体、输入法配置、词库、托盘、菜单和全局 `Xft.dpi` 保持原值。
+
+Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `fcitx5/candidates-4k.patch` 只改 Classic UI 的 X11 输入面板。`scripts/install-fcitx5-scale.sh` 校验 Debian 源码包摘要，使用系统开发头文件构建用户组件。已有源码包时可设置 `FCITX5_TARBALL` 指向本地 `fcitx5_5.1.12.orig.tar.xz`。开发依赖列在 `scripts/prepare-desktop.sh` 的 `fcitx_headers` 中。
+
+`x11/xinitrc` 通过 `fcitx5/launch.sh` 仅为输入法设置组件目录。安装位置是 `~/.local/lib/debian-desktop/fcitx5/<fcitx5-modules 的包版本>/libclassicui.so`。系统包版本变化后，旧组件不会自动加载。匹配新版本后重新编译即可。已有自定义 `FCITX_ADDON_DIRS` 的会话沿用用户设置。
+
+正常登录会自动加载。若需立即生效，先完成当前输入，在已有 X11 会话内运行 `./fcitx5/launch.sh`。这会替换输入法进程并取消未完成的拼音。用 `grep libclassicui.so /proc/$(pgrep -u "$USER" -x fcitx5 | head -1)/maps` 核对使用的路径。临时恢复系统组件可在完成输入后运行 `env -u FCITX_ADDON_DIRS fcitx5 -rd`。
+
+## 顶栏和弹层
+
+- dwm 会话的输入法状态由 Polybar 显示，左键点击「中 / EN」切换输入法，右键打开 Fcitx5 设置。没有输入上下文时显示键盘图标。用户版 Classic UI 通过 `fcitx5/polybar-tray.patch` 仅在启动脚本指定时停用自己的 XEmbed 托盘图标。Flameshot 和其他应用仍由原生托盘显示。回退到系统版输入法时，原生输入法图标可能重新出现。
+- 两屏分别订阅默认音频输出的音量事件。启动时声音服务暂不可用，会改用每 5 秒读取一次的后备模块，下次启动顶栏时重试原生模块。滚轮每次改变 5%，右键静音，左键打开音量控制。
+- 主屏组件通过 Fcitx5 的 D-Bus 接口每秒异步查询一次状态，只在变化时刷新同一 X 会话的两条顶栏。亮度状态每屏独立读取，使用 `xrandr --current --verbose`，避免重新探测显示器。
+- 聚焦的工作区显示应用图标和短名，如 FlClash、CLion、IDEA、Code、Term。其他已占用的工作区只显示图标。每屏保留当前空工作区的编号，其余空工作区不占点击区域。主屏悬停 230 毫秒可预览，点击预览或图标可切换工作区。
+- dwm 按窗口的 `WM_CLASS` 查找 `suckless/dwm/config.def.h` 中的 `app_labels`，首次读取后按窗口缓存。应用修改或删除 `WM_CLASS` 时重新获取标签。更换网页或文件标题不会触发标签查询。添加映射时，`polybar/config.ini` 的 `icon-N` 左侧要与标签完全一致，包括空格。右侧用第 5 个字体 Symbols Nerd Font Mono 统一图标宽度。运行 `tests/dwm_dynamic_desktop_names_source_test.sh` 和 `tests/desktop/run.sh apps` 验证。
+- 日历、通知中心、音乐和预览卡片在内屏和主屏分别留出 7px、10px。通知中心的正文最多显示两行。Dunst 跟随键盘焦点，按每块屏幕的实际 DPI 缩放字号、图标、卡片和顶栏偏移。当前内屏和 4K 屏的弹窗宽度分别约为 474px 和 636px。
+- 用 `tests/setup_monitors_test.sh`、`tests/display_events_test.sh`、`tests/polybar_helpers_test.sh` 模拟显示器与设备，不操作真实硬件。下面的 `hidpi` 模式还验证空标签、总览标题和弹层。
 
 ## 在已安装依赖的机器上更新
 
@@ -43,12 +128,15 @@
 ./scripts/install-suckless.sh
 ./scripts/install-picom.sh
 ./scripts/install-polybar.sh
+./scripts/install-portal-scale.sh
+./scripts/install-app-scale-modules.sh
+./scripts/install-fcitx5-scale.sh
 ./scripts/install-i3lock-color.sh
 ./scripts/deploy.sh --desktop
 ./scripts/check.sh --desktop
 ```
 
-安装脚本把命令放在 `~/.local/bin`，把 `libdetails.so` 放在 `~/.local/lib/debian-desktop`。`picom` 指向 `lumen-dwm-compositor`。suckless 在临时目录生成 `config.h`。Meson 的构建目录默认为 `~/.cache/debian-desktop/lumen`。桌面部署管理 X11、dwm、Lumen、Polybar、Dunst、锁屏和 CAVA 的链接，并刷新应用缩放入口。完整的 `prepare.sh` 还会安装系统依赖并配置开发环境。
+安装脚本把命令放在 `~/.local/bin`，把 `libdetails.so` 和 `libportal-scale.so` 放在 `~/.local/lib/debian-desktop`。`picom` 指向 `lumen-dwm-compositor`。suckless 在临时目录生成 `config.h`。Meson 的构建目录默认为 `~/.cache/debian-desktop/lumen`。桌面部署管理 X11、dwm、Lumen、Polybar、Dunst、锁屏和 CAVA 的链接，并刷新应用缩放入口。完整的 `prepare.sh` 还会安装系统依赖并配置开发环境。
 
 ## 快速检查
 
@@ -59,7 +147,11 @@
 - 可在本机安装好新版后运行隔离测试。需要可用的 `xvfb-run`、`Xvfb`、`xauth`、`dbus-run-session`、Mesa 软件渲染和 XTest。测试在私有显示器、主目录与消息总线上启动实际程序，音频使用模拟输入。锁屏测试不会提交密码或触发真实挂起。
 
 ```sh
-for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi apps lock-hidpi
+for test in scale_policy scale_registry scale_discovery browser_entries
+do
+    /usr/bin/python3 -B "tests/${test}_test.py" || break
+done
+for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi apps portal lock-hidpi quit
 do
     ./tests/desktop/run.sh "$mode" || break
 done

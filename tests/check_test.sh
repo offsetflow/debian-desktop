@@ -20,7 +20,7 @@ mkdir -p "$test_home/.config/picom" \
 
 for command_name in \
     lumen-dwm-compositor cava dunstify xprop xwininfo xrandr xev polybar-msg \
-    dwm st dmenu picom polybar dunst dunstctl gsimplecal python3 startx fcitx5 pipewire wireplumber \
+    dwm st dmenu readelf picom polybar dunst dunstctl gsimplecal python3 startx fcitx5 pipewire wireplumber \
     flameshot feh ffmpeg mpv flock systemd-run i3lock-color xss-lock nsxiv thunar zsh fzf fd rg nvim lua fdfind
 do
     printf '#!/bin/sh\nexit 0\n' >"$stub_dir/$command_name"
@@ -41,7 +41,12 @@ printf 'dev:x:1000:1000:Dev User:/home/dev:%s\n' "$DEFAULT_SHELL"
 EOF
 chmod +x "$stub_dir/getent"
 
+mkdir -p "$test_home/.config/systemd/user/xdg-desktop-portal-gtk.service.d"
+ln -s "$repo_dir/x11/portal-scale.conf" "$test_home/.config/systemd/user/xdg-desktop-portal-gtk.service.d/50-desktop-scale.conf"
 ln -s "$repo_dir/x11/xinitrc" "$test_home/.xinitrc"
+for unit in debian-desktop-scale.path debian-desktop-scale.service; do
+    ln -s "$repo_dir/x11/$unit" "$test_home/.config/systemd/user/$unit"
+done
 ln -s "$repo_dir/picom/picom.conf" "$test_home/.config/picom/picom.conf"
 ln -s "$repo_dir/polybar/config.ini" "$test_home/.config/polybar/config.ini"
 ln -s "$repo_dir/dunst/dunstrc" "$test_home/.config/dunst/dunstrc"

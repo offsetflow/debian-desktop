@@ -49,10 +49,9 @@ class Preview(Surface):
                 left, right = mark
                 self.spans = workspace_spans(names,self.current,left,right,self.panel.scale)
             else:
-                start = round(41*self.panel.scale)
-                self.spans = workspace_spans(names,None,start,start,self.panel.scale)
+                self.spans = workspace_spans(names,None,0,0,self.panel.scale)
         for idx, (left,right) in self.spans.items():
-            if left <= x-bar.x < right and self.names[idx]:
+            if left <= x-bar.x < right and self.views[idx]:
                 return idx
         return None
 

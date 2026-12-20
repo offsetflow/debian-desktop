@@ -17,6 +17,7 @@ typedef XftColor Clr;
 
 typedef struct {
 	unsigned int w, h;
+	unsigned int ellipsis_width, invalid_width;
 	Display *dpy;
 	int screen;
 	Window root;

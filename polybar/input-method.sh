@@ -8,7 +8,7 @@ case "${1:-status}" in
         case "$state" in
             1) printf '%s\n' "EN" ;;
             2) printf '%s\n' "中" ;;
-            *) printf '%s\n' "--" ;;
+            *) printf '%s\n' "" ;;
         esac
         ;;
     toggle)

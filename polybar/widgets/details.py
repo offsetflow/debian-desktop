@@ -8,8 +8,9 @@ os.environ['GDK_SCALE'] = '1'
 os.environ.setdefault('NO_AT_BRIDGE','1')
 
 from gi.repository import Gio, GLib
-from bridge import Panel, bar_id, CLIENTS
+from bridge import Panel, PanelNotReady, bar_id, CLIENTS
 from drag import Drag
+from instances import panels
 from music import Player
 from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
@@ -25,6 +26,8 @@ class Desktop(Spectrum):
         self.tries = 0
         self.clients = set()
         self.blocked = set()
+        self.input_state = None
+        self.input_pending = False
 
     def attach(self):
         wid = bar_id(os.environ['MONITOR'])
@@ -45,10 +48,37 @@ class Desktop(Spectrum):
                                       Gio.DBusSignalFlags.NONE,self.changed)
             self.refresh_windows()
             self.panel.lib.panel_ready(os.getpid())
-        except Exception:
+            self.read_input_state()
+            GLib.timeout_add_seconds(1, self.read_input_state)
+        except Exception as exc:
+            if isinstance(exc, PanelNotReady) and self.tries < 30:
+                return True
             traceback.print_exc()
             self.loop.quit()
         return False
+
+    def read_input_state(self):
+        # Fcitx5's Controller1 exposes State(), but no per-context StateChanged.
+        # Share one non-blocking call. Never start a stopped input method.
+        if not self.input_pending:
+            self.input_pending = True
+            self.bus.call('org.fcitx.Fcitx5', '/controller', 'org.fcitx.Fcitx.Controller1',
+                          'State', None, GLib.VariantType.new('(i)'),
+                          Gio.DBusCallFlags.NO_AUTO_START, 400, None, self.input_changed)
+        return True
+
+    def input_changed(self, bus, result):
+        self.input_pending = False
+        try:
+            state, = bus.call_finish(result).unpack()
+        except GLib.Error:
+            state = 0
+        if state == self.input_state:
+            return
+        self.input_state = state
+        for pid in panels():
+            Gio.Subprocess.new(['polybar-msg', '-p', pid, 'action', '#input-method.hook.0'],
+                               Gio.SubprocessFlags.STDOUT_SILENCE)
 
     def show(self,line):
         super().show(line or NOTE)

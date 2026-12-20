@@ -1,0 +1,76 @@
+--- a/src/ui/classic/xcbinputwindow.cpp
++++ b/src/ui/classic/xcbinputwindow.cpp
+@@ -151,6 +151,15 @@
+
+     const Rect &cursorRect = inputContext->cursorRect();
+     const Rect *closestScreen = getClosestScreen(cursorRect);
++    // A cursor-only event can move an unfinished composition between heads.
++    if (panelDPI(cursorRect, closestScreen) != dpi_) {
++        update(inputContext);
++        return;
++    }
++    movePanel(cursorRect, closestScreen);
++}
++
++void XCBInputWindow::movePanel(const Rect &cursorRect, const Rect *closestScreen) {
+     xcb_params_configure_window_t wc;
+     wc.x = calculatePositionX(cursorRect, closestScreen);
+     wc.y = calculatePositionY(cursorRect, closestScreen);
+@@ -161,11 +170,15 @@
+                              &wc);
+ }
+
+-void XCBInputWindow::updateDPI(InputContext *inputContext) {
+-    dpi_ = ui_->dpiByPosition(inputContext->cursorRect().left(),
+-                              inputContext->cursorRect().top());
+-
+-    setFontDPI(dpi_);
++int XCBInputWindow::panelDPI(const Rect &cursorRect, const Rect *screen) const {
++    const int dpi = ui_->dpiByPosition(cursorRect.left(), cursorRect.top());
++    // Xft.dpi is shared by all X11 heads. Only raise the candidate font
++    // on a 4K output, using the same screen as the placement code.
++    if (screen) {
++        const int scale = desktop_output_scale(screen->width(), screen->height());
++        if (scale > 1) return std::max(dpi, 96 * scale);
++    }
++    return dpi;
+ }
+
+ void XCBInputWindow::update(InputContext *inputContext) {
+@@ -173,8 +186,12 @@
+         return;
+     }
+     auto oldVisible = visible();
++    const Rect *screen = nullptr;
+     if (inputContext) {
+-        updateDPI(inputContext);
++        const Rect &cursorRect = inputContext->cursorRect();
++        screen = getClosestScreen(cursorRect);
++        dpi_ = panelDPI(cursorRect, screen);
++        setFontDPI(dpi_);
+     }
+     auto [width, height] = InputWindow::update(inputContext);
+     if (!visible()) {
+@@ -223,7 +240,7 @@
+     }
+
+     cairo_t *c = cairo_create(prerender());
+-    updatePosition(inputContext);
++    movePanel(inputContext->cursorRect(), screen);
+     if (!oldVisible) {
+         xcb_map_window(ui_->connection(), wid_);
+     }
+--- a/src/ui/classic/xcbinputwindow.h
++++ b/src/ui/classic/xcbinputwindow.h
+@@ -27,9 +27,9 @@
+
+     bool filterEvent(xcb_generic_event_t *event) override;
+
+-    void updateDPI(InputContext *inputContext);
+-
+ private:
++    int panelDPI(const Rect &cursorRect, const Rect *screen) const;
++    void movePanel(const Rect &cursorRect, const Rect *closestScreen);
+     void repaint();
+     const Rect *getClosestScreen(const Rect &cursorRect) const;
+     int calculatePositionX(const Rect &cursorRect,

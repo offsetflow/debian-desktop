@@ -5,8 +5,9 @@
     width = 320
     height = (0, 130)
     origin = top-right
-    offset = (14, 48)
-    scale = 1
+    # Dunst scales offsets as well as text and card dimensions on each output.
+    offset = (11, 42)
+    scale = 0
     notification_limit = 4
 
     progress_bar = true
@@ -29,7 +30,7 @@
     separator_color = frame
     sort = update
 
-    font = Noto Sans CJK SC 9
+    font = Noto Sans CJK SC 10
     line_height = 1
     markup = full
     format = "<b>%s</b>\n%b"
@@ -62,6 +63,9 @@
     mouse_left_click = do_action, close_current
     mouse_middle_click = context
     mouse_right_click = close_current
+
+[experimental]
+    per_monitor_dpi = true
 
 [urgency_low]
     background = "#122135DB"

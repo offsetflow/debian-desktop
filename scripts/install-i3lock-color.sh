@@ -48,6 +48,8 @@ git -C "$source_dir" archive "$version" | tar -xf - -C "$scratch"
 source_dir="$scratch"
 if [[ "$version" == "$(cat "$repo_dir/lockscreen/i3lock-color-version")" ]]; then
     git -C "$source_dir" apply "$repo_dir/lockscreen/per-monitor.patch"
+    /usr/bin/python3 -B "$repo_dir/x11/scale_policy.py" --header >"$source_dir/desktop-scale.h"
+    sed -i '1i#include "desktop-scale.h"' "$source_dir/unlock_indicator.c"
 fi
 
 printf '%s\n' "==> 生成 i3lock-color 构建文件"

@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch installed desktop entries for display scaling
+
+[Path]
+PathChanged=/usr/share/applications
+PathChanged=/usr/share/applications/mimeinfo.cache

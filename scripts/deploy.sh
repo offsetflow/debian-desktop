@@ -53,6 +53,13 @@ link_config "$REPO_DIR/polybar/config.ini" "$HOME/.config/polybar/config.ini"
 link_config "$REPO_DIR/dunst/dunstrc" "$HOME/.config/dunst/dunstrc"
 link_config "$REPO_DIR/lockscreen/lock.sh" "$HOME/.local/bin/lock-screen"
 deploy_cava
+if [ -s "$HOME/.local/lib/debian-desktop/libportal-scale.so" ]; then
+    link_config "$REPO_DIR/x11/portal-scale.conf" \
+        "$HOME/.config/systemd/user/xdg-desktop-portal-gtk.service.d/50-desktop-scale.conf"
+fi
+for unit in debian-desktop-scale.path debian-desktop-scale.service; do
+    link_config "$REPO_DIR/x11/$unit" "$HOME/.config/systemd/user/$unit"
+done
 "$REPO_DIR/scripts/install-app-scale.py"
 # 单独维护桌面时不处理文件关联、终端环境和编辑器的个人设置。
 if [ "${1:-}" = "--desktop" ]; then exit 0; fi

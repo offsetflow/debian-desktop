@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-REPO_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
-
 APT_GET_BIN=${APT_GET_BIN:-apt-get}
 DKMS_BIN=${DKMS_BIN:-/usr/sbin/dkms}
 DEPMOD_BIN=${DEPMOD_BIN:-/usr/sbin/depmod}
@@ -11,7 +8,6 @@ DPKG_QUERY_BIN=${DPKG_QUERY_BIN:-dpkg-query}
 READLINK_BIN=${READLINK_BIN:-readlink}
 SUDO_BIN=${SUDO_BIN:-sudo}
 UNAME_BIN=${UNAME_BIN:-uname}
-MIHOMO_START_BIN=${MIHOMO_START_BIN:-"$REPO_DIR/mihomo/start.sh"}
 VMLINUX_LINK=${VMLINUX_LINK:-/vmlinuz}
 MODULES_DIR=${MODULES_DIR:-/lib/modules}
 proxy_url=${APT_PROXY_URL:-http://127.0.0.1:7890}
@@ -24,8 +20,10 @@ usage() {
 更新 Debian 系统，并确保最新内核同时具备 headers 和 NVIDIA DKMS 模块。
 
   --proxy URL  使用指定的 APT HTTP 代理（默认：http://127.0.0.1:7890）
-  --direct     不启动 Mihomo，APT 直接连接软件源
+  --direct     APT 直接连接软件源
   -h, --help   显示帮助
+
+使用代理时请先启动 FlClash 等代理客户端；本脚本不启动代理进程。
 EOF
 }
 
@@ -89,11 +87,6 @@ if ((use_proxy)); then
             exit 2
             ;;
     esac
-    if [[ ! -x $MIHOMO_START_BIN ]]; then
-        printf 'update-system: Mihomo 启动脚本不可执行：%s\n' "$MIHOMO_START_BIN" >&2
-        exit 1
-    fi
-    "$MIHOMO_START_BIN"
     apt_options+=(
         -o "Acquire::http::Proxy=$proxy_url"
         -o "Acquire::https::Proxy=$proxy_url"

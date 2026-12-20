@@ -8,7 +8,7 @@ gi.require_version('Gdk','3.0')
 gi.require_version('PangoCairo','1.0')
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
-from layout import Box
+from layout import Box, popup_top
 
 TEXT = (0.93,0.97,1,1)
 SOFT = (0.73,0.81,0.9,1)
@@ -117,7 +117,7 @@ class Surface(Gtk.Window):
         width, height = round(width*self.scale), round(height*self.scale)
         margin = round(10*self.scale)
         left = max(r.x+margin,min(r.x+r.w-width-margin,round(x-width*.43)))
-        self.show_box(Box(left,r.y+r.h+round(7*self.scale),width,height))
+        self.show_box(Box(left,popup_top(r.y,self.scale,r.h),width,height))
 
     def paint(self, _, cr):
         cr.set_operator(cairo.OPERATOR_SOURCE)

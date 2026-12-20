@@ -5,6 +5,8 @@ repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 test_home=$(mktemp -d)
 trap 'rm -rf "$test_home"' EXIT
 
+mkdir -p "$test_home/.local/lib/debian-desktop"
+printf 'stub' >"$test_home/.local/lib/debian-desktop/libportal-scale.so"
 HOME="$test_home" "$repo_dir/scripts/deploy.sh"
 
 assert_link() {
@@ -21,6 +23,7 @@ assert_link() {
     fi
 }
 
+assert_link "$test_home/.config/systemd/user/xdg-desktop-portal-gtk.service.d/50-desktop-scale.conf" "$repo_dir/x11/portal-scale.conf"
 assert_link "$test_home/.xinitrc" "$repo_dir/x11/xinitrc"
 assert_link "$test_home/.local/bin/dwm-left" "$repo_dir/x11/start-dwm.sh"
 assert_link "$test_home/.local/bin/dwm-right" "$repo_dir/x11/start-dwm.sh"
@@ -46,6 +49,9 @@ mkdir -p "$desktop_home/.config"
 printf 'custom\n' >"$desktop_home/.config/mimeapps.list"
 HOME="$desktop_home" "$repo_dir/scripts/deploy.sh" --desktop
 HOME="$desktop_home" "$repo_dir/scripts/deploy.sh" --desktop
+for unit in debian-desktop-scale.path debian-desktop-scale.service; do
+    assert_link "$desktop_home/.config/systemd/user/$unit" "$repo_dir/x11/$unit"
+done
 assert_link "$desktop_home/.local/bin/lock-screen" "$repo_dir/lockscreen/lock.sh"
 assert_link "$desktop_home/.local/bin/cava-music" "$repo_dir/cava/start"
 [[ $(cat "$desktop_home/.config/mimeapps.list") == custom && ! -e "$desktop_home/.zshrc" ]]

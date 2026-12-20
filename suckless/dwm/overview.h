@@ -7,6 +7,27 @@
 
 static Monitor *overviewmon;
 static Client *highlight;
+static Drw *overview4k;
+
+/* Cache one narrow title strip per scale. Keep the normal bar's fonts intact. */
+static Drw *
+overviewcanvas(Monitor *m)
+{
+	if (!dwm_hidpi(m->mw, m->mh))
+		return drw;
+	if (!overview4k) {
+		overview4k = drw_create(dpy, screen, root, m->mw, monitorpx(m, 32));
+		if (!drw_fontset_create(overview4k, overviewfonts, LENGTH(overviewfonts))) {
+			drw_free(overview4k);
+			overview4k = NULL;
+			return drw;
+		}
+	}
+	unsigned int height = MAX(monitorpx(m, 32), (int)overview4k->fonts->h + monitorpx(m, 12));
+	if (overview4k->w < (unsigned int)m->mw || overview4k->h < height)
+		drw_resize(overview4k, m->mw, height);
+	return overview4k;
+}
 
 static Pixmap
 thumbnail(Client *c, int w, int h, int title)
@@ -53,14 +74,15 @@ thumbnail(Client *c, int w, int h, int title)
 	XFreePixmap(dpy, image);
 
 	if (title) {
+		Drw *canvas = overviewcanvas(c->mon);
 		unsigned int i;
 		for (i = 0; i < LENGTH(tags) && !(c->tags & (1U << i)); ++i);
 		snprintf(label, sizeof label, "%u   %s", i + 1, c->name);
-		drw_setscheme(drw, scheme[SchemeOverview]);
-		drw_text(drw, 0, 0, w, title, 14, label, 0);
-		XSetForeground(dpy, drw->gc, 0x8cc8ff);
-		XFillRectangle(dpy, drw->drawable, drw->gc, 0, 0, 4, title);
-		XCopyArea(dpy, drw->drawable, out, drw->gc, 0, 0, w, title, 0, 0);
+		drw_setscheme(canvas, scheme[SchemeOverview]);
+		drw_text(canvas, 0, 0, w, title, monitorpx(c->mon, 14), label, 0);
+		XSetForeground(dpy, canvas->gc, 0x8cc8ff);
+		XFillRectangle(dpy, canvas->drawable, canvas->gc, 0, 0, monitorpx(c->mon, 4), title);
+		XCopyArea(dpy, canvas->drawable, out, canvas->gc, 0, 0, w, title, 0, 0);
 	}
 	return out;
 }
@@ -154,9 +176,9 @@ setpreviewwins(Monitor *m)
 	cellw = MIN((m->ww - 2 * outer - (cols - 1) * gap) / cols, m->ww * 72 / 100);
 	cellh = MIN((m->wh - 2 * outer - (rows - 1) * gap) / rows, m->wh * 74 / 100);
 
+	int title = cellh > monitorpx(m, 78) ? (int)overviewcanvas(m)->h : 0;
 	for (c = m->clients; c; c = c->next, i++) {
 		int row = i / cols, rowcount = MIN(cols, n - row * cols);
-		int title = cellh > 78 ? MAX(32, (int)drw->fonts->h + 12) : 0;
 		int maxw = cellw - 6, maxh = cellh - title - 6;
 		if (maxw < 8 || maxh < 8 || c->w <= 0 || c->h <= 0)
 			continue;

@@ -1,0 +1,17 @@
+--- a/src/ui/classic/xcbui.cpp
++++ b/src/ui/classic/xcbui.cpp
+@@ -8,4 +8,5 @@
+ #include "xcbui.h"
+ #include <cairo.h>
++#include <cstdlib>
+ #include <xcb/randr.h>
+ #include <xcb/xcb_aux.h>
+@@ -751,5 +752,7 @@
+
+ void XCBUI::setEnableTray(bool enable) {
+-    bool enableTray = enable && !parent_->suspended();
++    // The dwm bar already owns the input indicator and its click actions.
++    const bool enableTray = enable && !parent_->suspended() &&
++                            !std::getenv("DWM_FCITX_NO_TRAY");
+     if (enableTray) {
+         trayWindow_->resume();

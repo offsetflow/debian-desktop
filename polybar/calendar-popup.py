@@ -162,8 +162,8 @@ class CalendarPopup(Gtk.Window):
         rounded_rectangle(cr, 0.5, 0.5, WINDOW_WIDTH - 1, WINDOW_HEIGHT - 1, 18)
         cr.set_source_rgba(0.064, 0.114, 0.178, 0.84)
         cr.fill_preserve()
-        cr.set_line_width(1.2)
-        cr.set_source_rgba(1, 1, 1, 0.22)
+        cr.set_line_width(1)
+        cr.set_source_rgba(0.58, 0.79, 1, 0.43)
         cr.stroke()
 
         # A translucent inner sheet and accent blooms give the blurred surface depth.
@@ -380,6 +380,8 @@ class CalendarPopup(Gtk.Window):
         return False
 
     def position_below_pointer(self):
+        from widgets.layout import popup_top
+
         display = Gdk.Display.get_default()
         seat = display.get_default_seat()
         pointer = seat.get_pointer()
@@ -391,7 +393,7 @@ class CalendarPopup(Gtk.Window):
         x = max(geometry.x + 8, min(x, geometry.x + geometry.width - PIXEL_WIDTH - 8))
 
         if pointer_y <= geometry.y + 80:
-            y = geometry.y + round(42 * SCALE)
+            y = popup_top(geometry.y, SCALE)
         else:
             y = pointer_y + 12
         if y + PIXEL_HEIGHT > geometry.y + geometry.height - 8:

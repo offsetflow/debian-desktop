@@ -1,4 +1,5 @@
 """Shared geometry and primary Polybar label metrics."""
+import os
 from typing import NamedTuple
 
 
@@ -16,20 +17,27 @@ class Box(NamedTuple):
         return self.x + self.w // 2, self.y + self.h // 2
 
 
+def popup_top(y, scale, bar_height=None):
+    """Use the rendered bar when available, otherwise its launch dimensions."""
+    if bar_height is None:
+        content = os.getenv('BAR_HEIGHT', f'{round(36*scale)}px').removesuffix('px')
+        border = os.getenv('BAR_BORDER_BOTTOM_SIZE', f'{round(4*scale)}px').removesuffix('px')
+        bar_height = int(content) + int(border) if content.isdigit() and border.isdigit() else round(40*scale)
+    return y + bar_height + round(7*scale)
+
+
 def workspace_spans(names, current, start, end, scale):
-    # The opaque underline is measured in the bar's own window. This handles
-    # variable application names, the user's font overrides and two screens.
-    widths = {}
-    for idx, label in enumerate(names):
-        if not label and idx != current:
-            continue
-        mark = label.strip()[:1]
-        widths[idx] = round((30 if mark in ('', '', '', '') else 32) * scale)
+    # Xft metrics for system-mark, a mono icon and an unfocused empty number.
+    # The 4K bar uses a pixel font, so its advances don't scale like the popups.
+    origin, icon, number = (77, 56, 45) if scale > 1 else (41, 31, 25)
+    widths = {i: number if label.isdigit() else icon
+              for i, label in enumerate(names) if label or i == current}
     if current in widths:
+        # Measure the active icon + short name from the actual underline.
         widths[current] = end - start
         x = start - sum(w for i, w in widths.items() if i < current)
     else:
-        x = start
+        x = origin
     result = {}
     for idx, w in widths.items():
         result[idx] = (x, x + w)

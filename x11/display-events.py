@@ -7,36 +7,14 @@ import subprocess
 import sys
 import time
 
+from monitors import configure, snapshot
+
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/"polybar/widgets"))
+from instances import panels
 
 
-def connected():
-    output = subprocess.check_output(["xrandr", "--current"], text=True, timeout=4)
-    return {fields[0] for line in output.splitlines()
-            if len(fields := line.split()) > 1 and fields[1] == "connected"}
-
-
-def panels():
-    # Restrict IPC to this repository's Polybar instances on our X server.
-    config = "--config=" + str(ROOT / "polybar/config.ini")
-    for proc in Path("/proc").glob("[0-9]*"):
-        try:
-            if proc.stat().st_uid != os.getuid() or (proc/"comm").read_text().strip() != "polybar":
-                continue
-            if (proc/"exe").resolve() != Path("/usr/bin/polybar"):
-                continue
-            args = (proc/"cmdline").read_bytes().split(b"\0")
-            if os.fsencode(config) not in args or b"main" not in args:
-                continue
-            env = (proc/"environ").read_bytes().split(b"\0")
-            if os.fsencode("DISPLAY=" + os.environ["DISPLAY"]) in env:
-                yield proc.name
-        except OSError:
-            continue
-
-
-def refresh(position):
-    subprocess.run([ROOT/"x11/setup-monitors.sh", position], check=True, timeout=15)
+def refresh():
     # A changed primary needs different tray/gesture ownership even when the
     # dimensions of the surviving bar stayed the same.
     for pid in list(panels()):
@@ -46,13 +24,20 @@ def refresh(position):
         if not any(panels()):
             break
         time.sleep(.05)
+    # The bar is essential. A slow wallpaper or lock cache must not leave it down.
+    subprocess.run([ROOT/"polybar/launch.sh"], check=True, timeout=6)
     state = Path(os.getenv("XDG_STATE_HOME") or Path.home()/".local/state")/"debian-desktop"
     mode = state/"wallpaper-mode"
-    if not mode.exists() or mode.read_text().strip() == "static":
-        subprocess.run([ROOT/"wallpapers/set-wallpaper.sh"], check=False, timeout=10)
-    subprocess.run([ROOT/"polybar/launch.sh"], check=True, timeout=6)
-    subprocess.run([ROOT/"lockscreen/lock.sh", "--prepare"], timeout=6, check=False,
-                   stdout=subprocess.DEVNULL)
+    try:
+        if not mode.exists() or mode.read_text().strip() == "static":
+            subprocess.run([ROOT/"wallpapers/set-wallpaper.sh"], timeout=10, check=True)
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"display wallpaper: {exc}", file=sys.stderr, flush=True)
+    try:
+        subprocess.run([ROOT/"lockscreen/lock.sh", "--prepare"], timeout=6, check=True,
+                       stdout=subprocess.DEVNULL)
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"display lock cache: {exc}", file=sys.stderr, flush=True)
 
 
 def watch(position):
@@ -64,7 +49,7 @@ def watch(position):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        previous = connected()
+        previous = snapshot()
         # xev exits when this X server goes away. No periodic hardware polling.
         cmd = ["stdbuf", "-oL", "xev", "-root", "-event", "randr", "-1"]
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True,
@@ -73,16 +58,20 @@ def watch(position):
                 if "XRROutputChangeNotifyEvent" not in line:
                     continue
                 try:
-                    now = connected()
+                    now = snapshot()
                     if now == previous:
                         continue
                     time.sleep(.45)
-                    now = connected()
+                    now = snapshot()
                     if not now or now == previous:
                         continue
-                    previous = now
-                    refresh(position)
-                except (subprocess.SubprocessError, OSError) as exc:
+                    # A mode list can arrive after the cable event. Commit only
+                    # a verified layout, so failed changes remain retryable.
+                    applied = configure(position)
+                    if applied != previous:
+                        refresh()
+                    previous = applied
+                except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
                     print(f"display change: {exc}", file=sys.stderr, flush=True)
 
 

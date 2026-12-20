@@ -13,6 +13,11 @@ static inline int dwm_hidpi(int w, int h) {
 	return (w >= 3840 && h >= 2000) || (w >= 2160 && h >= 3700);
 }
 
+/* A client can receive 3840x2100 after the 60px bar is subtracted. */
+static inline int dwm_area_scale(int w, int h) {
+	return dwm_hidpi(w, h) ? 2 : 1;
+}
+
 static inline int dwm_px(int pixels, int w, int h) {
 	return dwm_hidpi(w, h) ? (3 * pixels + 1) / 2 : pixels;
 }

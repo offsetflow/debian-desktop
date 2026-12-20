@@ -9,6 +9,7 @@ static const int usealtbar          = 1;        /* 1 means use non-dwm status ba
 static const char *altbarclass      = "Polybar"; /* alternate bar class name */
 static const char *altbarcmd        = "$HOME/workspace/personal/debian-desktop/polybar/launch.sh"; /* alternate bar launch command */
 static const char *fonts[]          = { "JetBrains Mono:size=11" };
+static const char *overviewfonts[]  = { "JetBrains Mono:pixelsize=22" };
 static const char dmenufont[]       = "JetBrains Mono:size=11";
 static const char col_gray1[]       = "#222222";
 static const char col_gray2[]       = "#444444";
@@ -28,16 +29,42 @@ static const char *tags[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
 
 /* Polybar workspace labels, matched case-insensitively against WM_CLASS. */
 static const AppLabel app_labels[] = {
-	{ "St", "   Terminal  " },
+	{ "St", "   Term  " },
 	{ "Google-chrome", "   Chrome  " },
+	{ "Google-chrome-stable", "   Chrome  " },
 	{ "Chromium", "   Chromium  " },
+	{ "Chromium-browser", "   Chromium  " },
 	{ "Firefox", "   Firefox  " },
-	{ "jetbrains-idea", "   IntelliJ IDEA  " },
-	{ "jetbrains-idea-ce", "   IntelliJ IDEA  " },
-	{ "Code", "   Visual Studio Code  " },
+	{ "Firefox-esr", "   Firefox  " },
+	{ "jetbrains-idea", "   IDEA  " },
+	{ "jetbrains-idea-ce", "   IDEA  " },
+	{ "Code", "   Code  " },
+	{ "Code-oss", "   Code  " },
+	{ "VSCodium", "   Code  " },
 	{ "Thunar", "   Files  " },
 	{ "Pcmanfm", "   Files  " },
 	{ "Nautilus", "   Files  " },
+	{ "org.gnome.Nautilus", "   Files  " },
+	{ "Xdg-desktop-portal-gtk", "   Files  " },
+	{ "Com.follow.clash", "   FlClash  " },
+	{ "FlClash", "   FlClash  " },
+	{ "jetbrains-clion", "   CLion  " },
+	{ "Spotify", "   Spotify  " },
+	{ "mpv", "   mpv  " },
+	{ "MarkText", "   MarkText  " },
+	{ "localsend_app", "   LocalSend  " },
+	{ "com.localsend.localsend_app", "   LocalSend  " },
+	{ "localsend", "   LocalSend  " },
+	{ "Zathura", "   PDF  " },
+	{ "org.pwmt.zathura", "   PDF  " },
+	{ "Pavucontrol", "   Audio  " },
+	{ "org.pulseaudio.pavucontrol", "   Audio  " },
+	{ "fcitx5-config-qt", "   Fcitx  " },
+	{ "org.fcitx.fcitx5-config-qt", "   Fcitx  " },
+	{ "Flameshot", "   Shot  " },
+	{ "org.flameshot.Flameshot", "   Shot  " },
+	{ "ChatGPT", "   ChatGPT  " },
+	{ "Nvidia-settings", "   NVIDIA  " },
 };
 
 static const Rule rules[] = {
@@ -51,6 +78,11 @@ static const Rule rules[] = {
 	{ "DesktopCalendar",          NULL, NULL, 0,          1,           -1 },
 	{ "DesktopNotificationCenter", NULL, NULL, 0,         1,           -1 },
 	{ "Firefox",                  NULL, NULL, 1 << 8,     0,           -1 },
+};
+
+/* Exact WM_CLASS pair and initial client size in physical pixels on 4K. */
+static const FloatRule hidpifloats[] = {
+	{ "Com.follow.clash", "com.follow.clash", 2048, 1360 },
 };
 
 /* layout(s) */

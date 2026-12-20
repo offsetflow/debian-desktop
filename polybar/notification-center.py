@@ -23,7 +23,7 @@ gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
 
 
-WINDOW_WIDTH = 430
+WINDOW_WIDTH = 470
 WINDOW_HEIGHT = 700
 SCALE = 1.5 if os.environ.get("DESKTOP_SCALE") == "1.5" else 1
 PIXEL_WIDTH, PIXEL_HEIGHT = round(WINDOW_WIDTH * SCALE), round(WINDOW_HEIGHT * SCALE)
@@ -83,6 +83,7 @@ def draw_text(
     align="left",
     max_width=None,
     family="Noto Sans CJK SC",
+    lines=1,
 ):
     layout = PangoCairo.create_layout(cr)
     description = Pango.FontDescription()
@@ -94,6 +95,8 @@ def draw_text(
     layout.set_text(str(text), -1)
     if max_width is not None:
         layout.set_width(int(max_width * Pango.SCALE))
+        layout.set_height(-lines)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         layout.set_ellipsize(Pango.EllipsizeMode.END)
     _, logical = layout.get_pixel_extents()
 
@@ -321,26 +324,26 @@ class NotificationCenter(Gtk.Window):
         cr.paint()
         cr.set_operator(cairo.OPERATOR_OVER)
 
-        rounded_rectangle(cr, 0.6, 0.6, WINDOW_WIDTH - 1.2, WINDOW_HEIGHT - 1.2, 20)
+        rounded_rectangle(cr, 0.5, 0.5, WINDOW_WIDTH - 1, WINDOW_HEIGHT - 1, 20)
         cr.set_source_rgba(0.064, 0.114, 0.178, 0.86)
         cr.fill_preserve()
-        cr.set_line_width(1.2)
-        cr.set_source_rgba(1, 1, 1, 0.21)
+        cr.set_line_width(1)
+        cr.set_source_rgba(0.58, 0.79, 1, 0.43)
         cr.stroke()
 
         rounded_rectangle(cr, 11, 11, WINDOW_WIDTH - 22, 82, 15)
         cr.set_source_rgba(1, 1, 1, 0.025)
         cr.fill()
 
-        draw_text(cr, "通知中心", 23, 21, 21, WHITE, Pango.Weight.BOLD)
+        draw_text(cr, "通知中心", 23, 19, 24, WHITE, Pango.Weight.BOLD)
         count_text = f"{len(self.notifications)} 条通知"
-        draw_text(cr, count_text, 24, 60, 10, MUTED, Pango.Weight.NORMAL)
+        draw_text(cr, count_text, 24, 59, 13, MUTED, Pango.Weight.NORMAL)
         draw_text(
             cr,
             "全部清除",
             WINDOW_WIDTH - 24,
-            32,
-            10,
+            36,
+            14,
             WHITE if self.clear_hovered else MUTED,
             Pango.Weight.NORMAL,
             "right",
@@ -371,14 +374,14 @@ class NotificationCenter(Gtk.Window):
         cr.stroke()
 
         if self.notifications:
-            draw_text(cr, "滚轮查看更多 · 右键移除", 22, WINDOW_HEIGHT - 31, 9, FAINT)
+            draw_text(cr, "滚轮查看更多 · 右键移除", 22, WINDOW_HEIGHT - 31, 12, FAINT)
             page_end = min(len(self.notifications), self.offset + len(visible))
             draw_text(
                 cr,
                 f"{self.offset + 1}–{page_end} / {len(self.notifications)}",
                 WINDOW_WIDTH - 22,
                 WINDOW_HEIGHT - 31,
-                9,
+                12,
                 MUTED,
                 align="right",
             )
@@ -388,7 +391,7 @@ class NotificationCenter(Gtk.Window):
                 "更早的通知会显示在这里",
                 WINDOW_WIDTH / 2,
                 WINDOW_HEIGHT - 31,
-                9,
+                12,
                 FAINT,
                 align="center",
             )
@@ -429,13 +432,13 @@ class NotificationCenter(Gtk.Window):
         app_label = notification.appname
         if app_label.casefold() == notification.summary.casefold():
             app_label = "系统通知"
-        draw_text(cr, app_label, text_x, y + 15, 8.5, MUTED, max_width=text_width - 80)
+        draw_text(cr, app_label, text_x, y + 12, 12, MUTED, max_width=text_width - 80)
         draw_text(
             cr,
             relative_time(notification.timestamp),
             CARD_LEFT + CARD_WIDTH - 17,
-            y + 15,
-            8.5,
+            y + 12,
+            12,
             FAINT,
             align="right",
         )
@@ -443,14 +446,14 @@ class NotificationCenter(Gtk.Window):
             cr,
             notification.summary,
             text_x,
-            y + 40,
-            13,
+            y + 35,
+            17,
             WHITE,
             Pango.Weight.SEMIBOLD,
             max_width=text_width,
         )
         body = notification.body or "无更多内容"
-        draw_text(cr, body, text_x, y + 70, 10, TEXT, max_width=text_width)
+        draw_text(cr, body, text_x, y + 65, 14, TEXT, max_width=text_width, lines=2)
 
         self.card_regions.append((CARD_LEFT, y, CARD_WIDTH, CARD_HEIGHT, index))
 
@@ -471,13 +474,13 @@ class NotificationCenter(Gtk.Window):
             family="FontAwesome",
         )
         message = self.load_error or "暂无通知"
-        draw_text(cr, message, WINDOW_WIDTH / 2, center_y + 58, 14, TEXT, Pango.Weight.SEMIBOLD, "center")
+        draw_text(cr, message, WINDOW_WIDTH / 2, center_y + 58, 17, TEXT, Pango.Weight.SEMIBOLD, "center")
         draw_text(
             cr,
             "新的通知会自动保存在这里",
             WINDOW_WIDTH / 2,
             center_y + 90,
-            10,
+            13,
             FAINT,
             align="center",
         )
@@ -576,6 +579,8 @@ class NotificationCenter(Gtk.Window):
         return False
 
     def position_at_monitor_edge(self):
+        from widgets.layout import popup_top
+
         display = Gdk.Display.get_default()
         seat = display.get_default_seat()
         pointer = seat.get_pointer()
@@ -584,12 +589,10 @@ class NotificationCenter(Gtk.Window):
         geometry = monitor.get_geometry()
 
         x = geometry.x + geometry.width - PIXEL_WIDTH - round(14 * SCALE)
-        y = geometry.y + round(44 * SCALE)
+        y = popup_top(geometry.y, SCALE)
         if y + PIXEL_HEIGHT > geometry.y + geometry.height - 8:
             y = geometry.y + max(8, geometry.height - PIXEL_HEIGHT - 8)
         self.move(int(x), int(y))
-        self.area.grab_focus()
-        return GLib.SOURCE_REMOVE
 
 
 def main():
@@ -617,8 +620,11 @@ def main():
     signal.signal(signal.SIGTERM, close_popup)
     signal.signal(signal.SIGINT, close_popup)
     window.connect("destroy", cleanup_pid_file)
+    # dwm accepts root coordinates at map time, but treats later moves as
+    # monitor-relative. Position first to avoid adding the right head's X twice.
+    window.position_at_monitor_edge()
     window.show_all()
-    GLib.idle_add(window.position_at_monitor_edge)
+    window.area.grab_focus()
     Gtk.main()
 
 

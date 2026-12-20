@@ -6,7 +6,7 @@ import sys
 from input import Gdk, root, click, combo, move, mod, out, until, wait, windows, prop
 assert os.environ['MONITOR'] == 'right' and root.get_width() == 5760
 sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
-from bridge import Panel, bar_id, CLIENTS
+from bridge import Panel, bar_id, CLIENTS, NAMES
 from spectrum import COLORS, BARS
 
 p=Panel(bar_id('right'))
@@ -17,11 +17,12 @@ print('PASS: actual Polybar heights 60 & 40, desktop',p.start,flush=True)
 
 def capture(name,x,y,w,h):
     # A full 5760x2160 software GLX frame may take longer than a popup animation.
-    if name != 'meter':
+    if name in ('launcher','calendar','music','preview') or name.startswith(('notification-', 'center-')):
         def painted():
             img=Gdk.pixbuf_get_from_window(root,x,y,w,h)
             data=img.get_pixels()
-            return sum(v>185 for v in data[max(0,90-y)*img.get_rowstride()::img.get_n_channels()])>65
+            row = 160 if name.startswith('center-') else max(0,90-y)
+            return sum(v>185 for v in data[row*img.get_rowstride()::img.get_n_channels()])>65
         until(painted,6)
         wait(.4)
     buf=Gdk.pixbuf_get_from_window(root,x,y,w,h)
@@ -54,6 +55,31 @@ def shown(cls):
             return w
     return None
 
+# Both monitors keep exactly one empty number. These labels must not create
+# previews or take clicks away from the adjacent meter.
+def number(base):
+    raw=p.prop(NAMES).decode().split('\0')
+    return [v.strip(' \u200b') for v in raw[base:base+9]]
+
+move(2260,280)
+mod('4')
+until(lambda:number(p.start)[3]=='4')
+assert [s for s in number(p.start) if s]==['4']
+assert [s for s in number(0) if s]==['1']
+wait(.45)
+mark=p.underline()
+assert mark,mark
+move(1920+sum(mark)//2,20,.5)
+assert not shown('LumenWorkspace')
+capture('empty-main',1920,0,440,60)
+capture('empty-left',0,0,250,40)
+move(340,200,.3)
+until(lambda:p.first(1)==0)
+move(2280,200,.3)
+until(lambda:p.first(1)==p.start+3)
+mod('1')
+until(lambda:p.first(1)==p.start)
+print('PASS: per-monitor empty tag numbers, focus follows monitor, no empty preview')
 left=open_st(360)
 assert hint(left)=='16 by 16',hint(left)
 one=open_st(2220)
@@ -62,6 +88,32 @@ assert hint(one)==hint(two)=='32 by 32',(hint(one),hint(two))
 frames=p.visible(p.numbers(CLIENTS),True)
 a,b=sorted(frames.values())
 print('native 4K tiles',a,b,flush=True)
+mod('a')
+until(lambda:len(windows('DwmOverviewCard'))==2,5)
+# Wait for the presented frame, not just MapNotify. The chosen card zooms
+# by 4%, so measure the original title strip on the unselected card.
+cards=windows('DwmOverviewCard')
+card=next(c for c in cards if prop(c[0],'_DWM_LUMEN_V1').split(' = ')[1].split(', ')[1]=='0')
+assert card[3]>=1920,card
+
+def title_visible():
+    img=Gdk.pixbuf_get_from_window(root,card[3],card[4],220,64)
+    return sum(v>200 for v in img.get_pixels()[::img.get_n_channels()])>40
+
+until(title_visible,8)
+wait(.35)
+strip=capture('overview-title',card[3],card[4],min(530,card[5]),100)
+data=strip.get_pixels()
+def accent(x,y):
+    i=y*strip.get_rowstride()+x*strip.get_n_channels()
+    return all(abs(v-target)<6 for v,target in zip(data[i:i+3],(140,200,255)))
+assert sum(accent(x,25) for x in range(15))==6
+# Rounded corners clip the upper accent. Its bottom edge is after 2+48px.
+assert accent(5,49) and not accent(5,50)
+print('PASS: 4K overview title text and six-pixel accent')
+combo('Escape')
+until(lambda:not windows('DwmOverviewCard'))
+wait(.6)
 assert a.x==1928 and a.y==68 and b.x-a.x-a.w==8 and b.x+b.w==5752
 assert 'Border width: 5' in subprocess.check_output(['xwininfo','-id',one],text=True)
 print('PASS: 16/32px st, 5px 4K border and 8px gaps')
@@ -91,7 +143,8 @@ for x in range(marker[1]+2,790):
 print('4K spectrum',len(groups),'widths',[len(g) for g in groups],flush=True)
 assert len(groups)==BARS==20 and 4<=max(map(len,groups))<=6
 assert groups[-1][0]-groups[0][0] == 190, groups
-assert 260 < marker[1]-marker[0] < 300, marker
+assert p.tags()[0] == ' Term', p.tags()
+assert 190 < marker[1]-marker[0] < 240, marker
 x=1920+groups[10][0]
 click(x,23)
 until(lambda:shown('LumenPlayer'),5)
@@ -124,17 +177,42 @@ assert 'Border width: 3' in subprocess.check_output(['xwininfo','-id',wid],text=
 assert hint(left)=='16 by 16'
 print('PASS: hover and click, true keyboard move, terminal reverted to 1080p')
 click(3840,24)
-until(lambda:windows('DesktopCalendar'),6)
+until(lambda:shown('DesktopCalendar') and shown('DesktopCalendar')[4]==70,6)
 cal=windows('DesktopCalendar')[0]
-assert cal[5:]==(573,720),cal
+assert cal[4:]==(70,573,720),cal
 wait(.55)
 capture('calendar',3450,0,800,820)
 combo('Escape')
 until(lambda:not windows('DesktopCalendar'))
 click(1920-960,18)
-until(lambda:windows('DesktopCalendar'),6)
+until(lambda:shown('DesktopCalendar') and shown('DesktopCalendar')[4]==47,6)
 other=windows('DesktopCalendar')[0]
-assert other[5:]==(382,480),other
+assert other[4:]==(47,382,480),other
 combo('Escape')
-print('PASS: physical GTK popups per monitor')
+until(lambda:not windows('DesktopCalendar'))
+for x,top,edge,center_width in [(850,47,1920,470),(2820,70,5760,705)]:
+    move(x,270)
+    subprocess.run(['dunstify','-a','Fixture','-t','4000','桌面通知',
+                    '两块屏幕保留原生分辨率，通知会根据当前屏幕的像素密度自动调整大小。'],check=True)
+    until(lambda:shown('Dunst'),5)
+    # Dunst 1.12 briefly scales the X11 surface twice at MapNotify, then
+    # replaces it on Expose. Measure the painted card, as for the other popups.
+    wait(.25)
+    note=shown('Dunst')
+    assert 0 < edge-note[3]-note[5] < 32 and note[4]>=top,note
+    assert (460 <= note[5] <= 490 if top==47 else 610 <= note[5] <= 645),note
+    capture('notification-'+str(edge),*note[3:])
+    subprocess.run(['dunstctl','close'],check=True)
+    until(lambda:not shown('Dunst'),5)
+    # Center the bell relative to the right edge of each real Polybar.
+    click(1860 if top==47 else 5670,20)
+    until(lambda:shown('DesktopNotificationCenter'),5)
+    center=shown('DesktopNotificationCenter')
+    assert center[4]==top and center[5]==center_width,center
+    assert 0 < edge-center[3]-center[5] < 32,center
+    capture('center-'+str(edge),*center[3:])
+    combo('Escape')
+    # Query just the known window while GTK is destroying its children.
+    until(lambda:subprocess.run(['xwininfo','-id',center[0]],capture_output=True).returncode!=0)
+print('PASS: per-monitor calendar, notification center and Dunst size and position')
 p.lib.panel_close()

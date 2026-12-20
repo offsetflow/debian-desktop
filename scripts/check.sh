@@ -86,6 +86,14 @@ fi
 check_executable "$REPO_DIR/x11/start-dwm.sh"
 check_executable "$REPO_DIR/x11/start-flclash.py"
 check_executable "$REPO_DIR/x11/app-scale.py"
+check_commands readelf
+for unit in debian-desktop-scale.path debian-desktop-scale.service; do
+    check_link "$REPO_DIR/x11/$unit" "$HOME/.config/systemd/user/$unit"
+done
+if ! "$python_bin" -B "$REPO_DIR/x11/app-scale.py" --scale >/dev/null 2>&1; then
+    echo 'check: cannot load desktop scale policy and registry' >&2
+    failed=1
+fi
 check_executable "$REPO_DIR/x11/display-events.py"
 check_executable "$REPO_DIR/scripts/install-app-scale.py"
 for app in clion idea MemoryAnalyzer; do
@@ -106,6 +114,23 @@ check_executable "$REPO_DIR/wallpapers/select-wallpaper.sh"
 check_executable "$REPO_DIR/lockscreen/lock.sh"
 check_executable "$REPO_DIR/lockscreen/background.py"
 check_executable "$REPO_DIR/scripts/install-polybar.sh"
+check_executable "$REPO_DIR/scripts/install-portal-scale.sh"
+check_executable "$REPO_DIR/scripts/install-app-scale-modules.sh"
+check_executable "$REPO_DIR/scripts/install-fcitx5-scale.sh"
+check_executable "$REPO_DIR/fcitx5/launch.sh"
+check_link "$REPO_DIR/x11/portal-scale.conf" "$HOME/.config/systemd/user/xdg-desktop-portal-gtk.service.d/50-desktop-scale.conf"
+for module in portal-scale chromium-scale gtk-window-scale; do
+    if ! "$python_bin" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).gtk_module_init' \
+        "$HOME/.local/lib/debian-desktop/lib$module.so" >/dev/null 2>&1; then
+        printf 'check: cannot load GTK module lib%s.so\n' "$module" >&2
+        failed=1
+    fi
+done
+if ! "$python_bin" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).g_io_module_load' \
+    "$HOME/.local/lib/debian-desktop/pavucontrol/libpavucontrol-scale.so" >/dev/null 2>&1; then
+    printf 'check: cannot load pavucontrol module, run scripts/install-app-scale-modules.sh\n' >&2
+    failed=1
+fi
 check_executable "$REPO_DIR/polybar/widgets/details.py"
 check_executable "$REPO_DIR/polybar/level.sh"
 check_executable "$REPO_DIR/scripts/install-i3lock-color.sh"

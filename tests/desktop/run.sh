@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps) size=5760x2160 ;;
+    hidpi|lock-hidpi|apps|portal|quit) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
     details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
@@ -45,10 +45,23 @@ r="$FIXTURE_REPO"
 mkdir -p "$r"/{wallpapers,picom,x11} "$tmp"/{.local/bin,.local/lib/debian-desktop,.runtime,.cache,.config}
 cp -p "$HOME"/.local/bin/{dwm,lumen-dwm-compositor,st,dmenu,dmenu_run,dmenu_path,stest} "$tmp/.local/bin/"
 cp -p "$HOME"/.local/lib/debian-desktop/libdetails.so "$tmp/.local/lib/debian-desktop/"
+# Match the installed symbol font while keeping the test's HOME private.
+symbols="$HOME/.local/share/fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf"
+if [[ -f $symbols ]]; then
+    mkdir -p "$tmp/.local/share/fonts"
+    ln -s "$symbols" "$tmp/.local/share/fonts/"
+fi
 ln -s "$HOME/.local/bin/i3lock-color" "$tmp/.local/bin/i3lock-color"
+if [[ $mode == portal ]]; then
+    cp -p "$HOME/.local/lib/debian-desktop/libportal-scale.so" "$tmp/.local/lib/debian-desktop/"
+fi
+if [[ $mode == apps ]]; then
+    cp -p "$HOME"/.local/lib/debian-desktop/lib{chromium,gtk-window}-scale.so "$tmp/.local/lib/debian-desktop/"
+    cp -a "$HOME/.local/lib/debian-desktop/pavucontrol" "$tmp/.local/lib/debian-desktop/"
+fi
 cp -a polybar dunst lockscreen cava "$r/"
-cp -p x11/xinitrc "$r/x11/"
-cp -p x11/display-events.py "$r/x11/"
+cp -p x11/{xinitrc,confirm-quit.sh} "$r/x11/"
+cp -p x11/{display-events,monitors,scale_policy}.py "$r/x11/"
 cp -p picom/{picom.conf,launch.sh} "$r/picom/"
 # Only Xvfb lacks the hardware vblank source. Keep every production animation.
 sed -i -e 's/^vsync = true;/vsync = false;/' -e '1i log-level = "debug";' "$r/picom/picom.conf"
@@ -74,8 +87,8 @@ printf 'firefox\nmpv\nnvim\nst\nthunar\n' >"$tmp/.cache/dmenu_run"
 export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"
 export XDG_CACHE_HOME="$tmp/.cache" XDG_STATE_HOME="$tmp/.local/state" XDG_DATA_HOME="$tmp/.local/share"
 export MONITOR=screen
-if [[ $mode == dual || $mode == lock-dual || $mode == *hidpi || $mode == apps ]];then
-    if [[ $mode == *hidpi || $mode == apps ]]; then
+if [[ $mode == dual || $mode == lock-dual || $mode == *hidpi || $mode == apps || $mode == portal || $mode == quit ]];then
+    if [[ $mode == *hidpi || $mode == apps || $mode == portal || $mode == quit ]]; then
         xrandr --setmonitor left 1920/344x1080/194+0+0 none
         xrandr --setmonitor right 3840/526x2160/296+1920+0 screen
         export LOCKSCREEN_MONITORS="1920x1080+0+0 3840x2160+1920+0"
@@ -132,7 +145,18 @@ case $mode in
     lock|lock-dual|lock-hidpi|sleep|fallback) python3 tests/desktop/lock.py ;;
     *) python3 "tests/desktop/$mode.py" ;;
 esac
-kill -0 "$wm"
+if [[ $mode == quit ]]; then
+    # The affirmative case must stop this dwm normally, not via a signal.
+    for i in {1..50}; do
+        if ! kill -0 "$wm" 2>/dev/null; then break; fi
+        sleep .05
+    done
+    ! kill -0 "$wm" 2>/dev/null || { echo "dwm did not exit after confirmation" >&2; exit 1; }
+    wait "$wm"
+    wm=
+else
+    kill -0 "$wm"
+fi
 if grep -Em3 ' (ERROR|FATAL) ' "$tmp/.cache/picom/picom.log";then exit 1;fi
 if [[ -s "$tmp/.cache/polybar/details.log" ]]; then cat "$tmp/.cache/polybar/details.log";exit 1;fi
 printf 'PASS: %s, standalone desktop login\n' "$mode"

@@ -49,16 +49,28 @@ for package_name in \
     xserver-xorg-core \
     x11-utils \
     dbus-x11 \
+    libgtk-3-dev \
+    xdg-desktop-portal \
+    xdg-desktop-portal-gtk \
     libx11-dev \
     libxcb-sync-dev \
     librsvg2-2 \
     polybar \
     dunst \
     gsimplecal \
+    binutils \
     python3-gi \
     python3-gi-cairo \
     gir1.2-gtk-3.0 \
     fcitx5-chinese-addons \
+    fcitx5-config-qt \
+    libfcitx5core-dev \
+    fcitx5-modules-dev \
+    libpango1.0-dev \
+    libgdk-pixbuf-2.0-dev \
+    libxcb-icccm4-dev \
+    libxcb-ewmh-dev \
+    libxcb-keysyms1-dev \
     pipewire-pulse \
     cava \
     fontconfig \
@@ -93,6 +105,7 @@ for package_name in \
     linux-image-amd64 \
     linux-headers-amd64 \
     nvidia-driver \
+    nvidia-settings \
     libpam0g-dev \
     libcairo2-dev \
     libxcb-xkb-dev \

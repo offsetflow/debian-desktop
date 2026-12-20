@@ -22,6 +22,7 @@
  */
 #include <errno.h>
 #include <locale.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -59,6 +60,7 @@
 #define HEIGHT(X)               ((X)->h + 2 * (X)->bw)
 #define TAGMASK                 ((1 << LENGTH(tags)) - 1)
 #define TAGSLENGTH              (LENGTH(tags))
+#define DESKTOPNAMELEN          64
 #define TEXTW(X)                (drw_fontset_getwidth(drw, (X)) + lrpad)
 
 /* enums */
@@ -66,7 +68,8 @@ enum { CurNormal, CurResize, CurMove, CurLast }; /* cursor */
 enum { SchemeNorm, SchemeSel, SchemeOverview }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
-       NetWMWindowTypeDialog, NetClientList, NetDesktopNames, NetDesktopViewport, NetNumberOfDesktops, NetCurrentDesktop, NetLast }; /* EWMH atoms */
+       NetWMWindowTypeDialog, NetWMWindowTypeNormal, NetClientList, NetDesktopNames,
+       NetDesktopViewport, NetNumberOfDesktops, NetCurrentDesktop, NetLast }; /* EWMH atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
 enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle,
        ClkClientWin, ClkRootWin, ClkLast }; /* clicks */
@@ -99,8 +102,14 @@ struct Preview {
 	Window win;
 };
 
+typedef struct {
+	const char *class, *instance;
+	int w, h;
+} FloatRule;
+
 struct Client {
 	char name[256];
+	char label[DESKTOPNAMELEN];  /* Derived only from WM_CLASS. */
 	float mina, maxa;
 	int x, y, w, h;
 	int oldx, oldy, oldw, oldh;
@@ -108,6 +117,7 @@ struct Client {
 	int bw, oldbw;
 	unsigned int tags;
 	int isfixed, isfloating, isurgent, neverfocus, oldstate, isfullscreen;
+	const FloatRule *floatrule;
 	Client *next;
 	Client *snext;
 	Monitor *mon;
@@ -303,7 +313,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 	[UnmapNotify] = unmapnotify
 };
 static Atom wmatom[WMLast], netatom[NetLast];
-static int running = 1;
+static FILE *quitmenu;
 static Atom clientinfoatom, swapatom;
 static Cur *cursor[CurLast];
 static Clr **scheme;
@@ -329,8 +339,6 @@ monitorpx(const Monitor *m, int pixels)
 
 #include "motion.h"
 #include "overview.h"
-
-#define DESKTOPNAMELEN 64
 
 /* compile-time check if all tags fit into an unsigned int bit array. */
 struct NumTags { char limitexceeded[LENGTH(tags) > 31 ? -1 : 1]; };
@@ -365,6 +373,11 @@ applyrules(Client *c)
 				c->mon = m;
 		}
 	}
+	for (i = 0; i < LENGTH(hidpifloats); i++)
+		if (!strcmp(class, hidpifloats[i].class) && !strcmp(instance, hidpifloats[i].instance)) {
+			c->floatrule = &hidpifloats[i];
+			break;
+		}
 	if (ch.res_class)
 		XFree(ch.res_class);
 	if (ch.res_name)
@@ -438,6 +451,34 @@ applysizehints(Client *c, int *x, int *y, int *w, int *h, int interact)
 			*h = MIN(*h, c->maxh);
 	}
 	return *x != c->x || *y != c->y || *w != c->w || *h != c->h;
+}
+
+/* Set a default on map, monitor change or explicit re-float. A normal arrange
+ * must leave user moves and resizes alone. */
+static void
+placehidpifloat(Client *c)
+{
+	Monitor *m = c->mon;
+	int x = m->wx, y = m->wy, w, h;
+
+	if (!c->floatrule)
+		return;
+	if (c->isfullscreen) {
+		/* Don't restore an oversized float if its monitor disappeared. */
+		if (!dwm_hidpi(m->mw, m->mh))
+			c->oldstate = 0;
+		return;
+	}
+	c->isfloating = dwm_hidpi(m->mw, m->mh);
+	if (!c->isfloating)
+		return;
+	c->bw = monitorpx(m, borderpx);
+	w = MIN(c->floatrule->w, m->ww - 2 * c->bw);
+	h = MIN(c->floatrule->h, m->wh - 2 * c->bw);
+	applysizehints(c, &x, &y, &w, &h, 0);
+	x += MAX(0, (m->ww - w) / 2 - c->bw);
+	y += MAX(0, (m->wh - h) / 2 - c->bw);
+	resizeclient(c, x, y, w, h);
 }
 
 void
@@ -569,6 +610,8 @@ cleanup(void)
 		drw_scm_free(drw, scheme[i], 3);
 	free(scheme);
 	XDestroyWindow(dpy, wmcheckwin);
+	if (overview4k)
+		drw_free(overview4k);
 	drw_free(drw);
 	XSync(dpy, False);
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
@@ -641,6 +684,8 @@ clientmessage(XEvent *e)
 		if (m != selmon) {
 			unfocus(selmon->sel, 1);
 			selmon = m;
+			if (arg.ui == m->tagset[m->seltags])
+				focus(NULL);
 		}
 		view(&arg);
 		return;
@@ -706,7 +751,7 @@ configurenotify(XEvent *e)
 		if (updategeom() || dirty) {
 			/* An external bar may not have mapped yet. Keep enough
 			 * space for the overview title even without a bar. */
-			drw_resize(drw, sw, MAX(32, MAX(bh, (int)drw->fonts->h + 12)));
+			drw_resize(drw, sw, MAX(32, (int)drw->fonts->h + 12));
 			updatebars();
 			for (m = mons; m; m = m->next) {
 				for (c = m->clients; c; c = c->next)
@@ -716,7 +761,7 @@ configurenotify(XEvent *e)
 					XMoveResizeWindow(dpy, m->barwin, m->wx, m->by, m->ww, m->bh);
 			}
 			setnumdesktops();
-			updatecurrentdesktop();
+			setviewport();
 			focus(NULL);
 			arrange(NULL);
 		}
@@ -972,6 +1017,7 @@ focus(Client *c)
 		XDeleteProperty(dpy, root, netatom[NetActiveWindow]);
 	}
 	selmon->sel = c;
+	updatecurrentdesktop();
 	setdesktopnames();
 	drawbars();
 }
@@ -1284,6 +1330,10 @@ manage(Window w, XWindowAttributes *wa)
 	if (!c->isfloating)
 		c->isfloating = c->oldstate = trans != None || c->isfixed;
 	if (c->isfloating)
+		c->floatrule = NULL;
+	else
+		placehidpifloat(c);
+	if (c->isfloating)
 		XRaiseWindow(dpy, c->win);
 	attachbottom(c);
 	attachstack(c);
@@ -1564,7 +1614,10 @@ propertynotify(XEvent *e)
 
 	if ((ev->window == root) && (ev->atom == XA_WM_NAME))
 		updatestatus();
-	else if (ev->state == PropertyDelete)
+	else if (ev->atom == XA_WM_CLASS && (c = wintoclient(ev->window))) {
+		c->label[0] = '\0';
+		setdesktopnames();
+	} else if (ev->state == PropertyDelete)
 		return; /* ignore */
 	else if ((c = wintoclient(ev->window))) {
 		switch(ev->atom) {
@@ -1595,7 +1648,15 @@ propertynotify(XEvent *e)
 void
 quit(const Arg *arg)
 {
-	running = 0;
+	char cmd[256];
+
+	if (quitmenu)
+		return;
+	/* Only a successful prompt writes the confirmation byte. */
+	snprintf(cmd, sizeof cmd,
+		"\"$HOME/workspace/personal/debian-desktop/x11/confirm-quit.sh\" %d"
+		" >/dev/null && printf y", selmon->num);
+	quitmenu = popen(cmd, "re");
 }
 
 Monitor *
@@ -1738,9 +1799,37 @@ run(void)
 	XEvent ev;
 	/* main event loop */
 	XSync(dpy, False);
-	while (running && !XNextEvent(dpy, &ev))
+	for (;;) {
+		/* Keep managing windows while the user decides. Never wait for X
+		 * if the menu has already replied, or for a menu when X has work. */
+		if (quitmenu) {
+			struct pollfd fds[] = {
+				{ ConnectionNumber(dpy), POLLIN, 0 },
+				{ fileno(quitmenu), POLLIN, 0 },
+			};
+			if (poll(fds, LENGTH(fds), XPending(dpy) ? 0 : -1) < 0) {
+				if (errno == EINTR)
+					continue;
+				perror("dwm: quit prompt");
+				pclose(quitmenu);
+				quitmenu = NULL;
+				continue;
+			}
+			if (fds[1].revents) {
+				int confirmed = (fds[1].revents & POLLIN) && fgetc(quitmenu) == 'y';
+				pclose(quitmenu);
+				quitmenu = NULL;
+				if (confirmed)
+					return;
+				continue;
+			}
+			if (!XPending(dpy))
+				continue;
+		}
+		XNextEvent(dpy, &ev);
 		if (!overviewevent(&ev) && ev.type < LASTEvent && handler[ev.type])
 			handler[ev.type](&ev); /* call handler */
+	}
 }
 
 void
@@ -1782,6 +1871,7 @@ sendmon(Client *c, Monitor *m)
 	detachstack(c);
 	c->mon = m;
 	c->tags = m->tagset[m->seltags]; /* assign tags of target monitor */
+	placehidpifloat(c);
 	attach(c);
 	attachstack(c);
 	if (c->isfullscreen)
@@ -1814,16 +1904,24 @@ setdesktopnames(void)
 	XTextProperty text;
 
 	memset(desktopnames, 0, sizeof desktopnames);
-	for (m = mons; m; m = m->next)
+	for (m = mons; m; m = m->next) {
+		unsigned int current = monitortodesktop(m);
 		for (tag = 0; tag < TAGSLENGTH; tag++, desktop++) {
 			names[desktop] = desktopnames[desktop];
-			snprintf(desktopnames[desktop], DESKTOPNAMELEN, "\xE2\x80\x8B");
+			/* One visible empty label per monitor, even when focus is elsewhere. */
+			if (desktop == current)
+				snprintf(desktopnames[desktop], DESKTOPNAMELEN, "%u", tag + 1);
+			else
+				snprintf(desktopnames[desktop], DESKTOPNAMELEN, "\xE2\x80\x8B");
 			for (c = m->stack; c; c = c->snext)
 				if (c->tags & (1U << tag)) {
-					getclientlabel(c, desktopnames[desktop], DESKTOPNAMELEN);
+					if (!c->label[0])
+						getclientlabel(c, c->label, sizeof c->label);
+					names[desktop] = c->label;
 					break;
 				}
 		}
+	}
 	if (Xutf8TextListToTextProperty(dpy, names, desktops,
 	    XUTF8StringStyle, &text) != Success)
 		return;
@@ -1957,11 +2055,12 @@ setup(void)
 	sw = DisplayWidth(dpy, screen);
 	sh = DisplayHeight(dpy, screen);
 	root = RootWindow(dpy, screen);
-	drw = drw_create(dpy, screen, root, sw, sh);
+	drw = drw_create(dpy, screen, root, sw, 32);
 	if (!drw_fontset_create(drw, fonts, LENGTH(fonts)))
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;
 	bh = usealtbar ? 0 : drw->fonts->h + 2;
+	drw_resize(drw, sw, MAX(32, (int)drw->fonts->h + 12));
 	updategeom();
 	/* init atoms */
 	utf8string = XInternAtom(dpy, "UTF8_STRING", False);
@@ -1981,6 +2080,7 @@ setup(void)
 	netatom[NetWMFullscreen] = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
 	netatom[NetWMWindowType] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE", False);
 	netatom[NetWMWindowTypeDialog] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
+	netatom[NetWMWindowTypeNormal] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_NORMAL", False);
 	netatom[NetClientList] = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
 	netatom[NetDesktopViewport] = XInternAtom(dpy, "_NET_DESKTOP_VIEWPORT", False);
 	netatom[NetNumberOfDesktops] = XInternAtom(dpy, "_NET_NUMBER_OF_DESKTOPS", False);
@@ -2121,7 +2221,7 @@ tagmon(const Arg *arg)
 	m = dirtomon(arg->i);
 	/* Keyboard transfers retain the relative position of floating windows.
 	 * A mouse transfer already has the final pointer-relative coordinates. */
-	if (!c->isfullscreen && (c->isfloating || !m->lt[m->sellt]->arrange)) {
+	if (!c->isfullscreen && ((!c->floatrule && c->isfloating) || !m->lt[m->sellt]->arrange)) {
 		int width = MIN(c->w, MAX(1, m->ww - 2 * c->bw));
 		int height = MIN(c->h, MAX(1, m->wh - 2 * c->bw));
 		int dx = (c->x - c->mon->wx) * m->ww / MAX(1, c->mon->ww);
@@ -2180,6 +2280,7 @@ togglebar(const Arg *arg)
 {
 	selmon->showbar = !selmon->showbar;
 	updatebarpos(selmon);
+	setviewport();
 	if (selmon->barwin && selmon->bh > 0)
 		XMoveResizeWindow(dpy, selmon->barwin, selmon->wx, selmon->by, selmon->ww, selmon->bh);
 	arrange(selmon);
@@ -2188,14 +2289,16 @@ togglebar(const Arg *arg)
 void
 togglefloating(const Arg *arg)
 {
-	if (!selmon->sel)
+	Client *c = selmon->sel;
+
+	if (!c || c->isfullscreen)
 		return;
-	if (selmon->sel->isfullscreen) /* no support for fullscreen windows */
-		return;
-	selmon->sel->isfloating = !selmon->sel->isfloating || selmon->sel->isfixed;
-	if (selmon->sel->isfloating)
-		resize(selmon->sel, selmon->sel->x, selmon->sel->y,
-			selmon->sel->w, selmon->sel->h, 0);
+	c->isfloating = !c->isfloating || c->isfixed;
+	if (c->isfloating && c->floatrule && !interactive && dwm_hidpi(selmon->mw, selmon->mh)) {
+		placehidpifloat(c);
+		XSetWindowBorder(dpy, c->win, scheme[SchemeSel][ColBorder].pixel);
+	} else if (c->isfloating)
+		resize(c, c->x, c->y, c->w, c->h, 0);
 	arrange(selmon);
 }
 
@@ -2231,7 +2334,6 @@ toggleview(const Arg *arg)
 		selmon->tagset[selmon->seltags] = newtagset;
 		focus(NULL);
 		arrange(selmon);
-		updatecurrentdesktop();
 	}
 }
 
@@ -2371,10 +2473,16 @@ updateclientlist(void)
 				XA_WINDOW, 32, PropModeAppend,
 				(unsigned char *) &(c->win), 1);
 }
-void updatecurrentdesktop(void){
+void
+updatecurrentdesktop(void)
+{
+	static long last = -1;
 	long data[] = { monitortodesktop(selmon) };
+
+	if (data[0] == last)
+		return;
+	last = data[0];
 	XChangeProperty(dpy, root, netatom[NetCurrentDesktop], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 1);
-	setviewport();
 }
 
 int
@@ -2419,6 +2527,8 @@ updategeom(void)
 				m->mw = m->ww = unique[i].width;
 				m->mh = m->wh = unique[i].height;
 				updatebarpos(m);
+				for (c = m->clients; c; c = c->next)
+					placehidpifloat(c);
 			}
 		/* removed monitors if n > nn */
 		for (i = nn; i < n; i++) {
@@ -2428,6 +2538,7 @@ updategeom(void)
 				m->clients = c->next;
 				detachstack(c);
 				c->mon = mons;
+				placehidpifloat(c);
 				attach(c);
 				attachstack(c);
 			}
@@ -2538,6 +2649,8 @@ updatewindowtype(Client *c)
 	Atom state = getatomprop(c, netatom[NetWMState]);
 	Atom wtype = getatomprop(c, netatom[NetWMWindowType]);
 
+	if (wtype != netatom[NetWMWindowTypeNormal])
+		c->floatrule = NULL;
 	if (state == netatom[NetWMFullscreen])
 		setfullscreen(c, 1);
 	if (wtype == netatom[NetWMWindowTypeDialog])
@@ -2575,7 +2688,6 @@ view(const Arg *arg)
 		selmon->tagset[selmon->seltags] = arg->ui & TAGMASK;
 	focus(NULL);
 	arrange(selmon);
-	updatecurrentdesktop();
 }
 
 Client *

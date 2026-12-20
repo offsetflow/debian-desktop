@@ -22,11 +22,15 @@ for module in system-mark xworkspaces spectrum date tray input-method brightness
     grep -Fq "[module/$module]" "$config" || fail "missing module: $module"
 done
 
+grep -Fq 'type = internal/pulseaudio' "$config" || fail "volume must subscribe to the sound server"
+grep -Fq 'type = custom/ipc' "$config" || fail "input method must not poll per monitor"
 grep -Fq 'type = internal/tray' "$config"     || fail "primary bar should use the native tray"
 grep -Fq 'pin-workspaces = true' "$config"     || fail "workspaces must remain monitor-local"
 grep -Fq 'label-active-background = ${colors.active}' "$config"     || fail "active app tab should use the wallpaper-following overlay"
 grep -Fq '"$DESKTOP_BAR/level.sh" brightness get' "$config"     || fail "brightness module should use the helper"
 grep -Fq '$DESKTOP_BAR/input-method.sh status' "$config"     || fail "input module should use the helper"
+grep -Fq '%{A1:$DESKTOP_BAR/input-method.sh toggle:}%{A3:fcitx5-config-qt:} <output> %{A}%{A}' "$config" \
+    || fail "input label must support left-click toggle and right-click settings"
 grep -Fq '$DESKTOP_BAR/power-menu.sh' "$config"     || fail "power module should open the dmenu helper"
 
 grep -Fq ';%{O0}' "$config" \

@@ -33,6 +33,9 @@ for stage_name in \
     install-suckless.sh \
     install-picom.sh \
     install-polybar.sh \
+    install-portal-scale.sh \
+    install-app-scale-modules.sh \
+    install-fcitx5-scale.sh \
     install-xwinwrap.sh \
     install-omz.sh \
     deploy.sh \
@@ -54,6 +57,9 @@ prepare-mise.sh
 install-suckless.sh
 install-picom.sh
 install-polybar.sh
+install-portal-scale.sh
+install-app-scale-modules.sh
+install-fcitx5-scale.sh
 install-xwinwrap.sh
 install-omz.sh
 deploy.sh
@@ -77,6 +83,9 @@ prepare-mise.sh
 install-suckless.sh
 install-picom.sh
 install-polybar.sh
+install-portal-scale.sh
+install-app-scale-modules.sh
+install-fcitx5-scale.sh
 install-xwinwrap.sh
 install-omz.sh
 EOF

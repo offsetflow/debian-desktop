@@ -6,6 +6,12 @@ DESKTOP_BAR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export FONTCONFIG_FILE="$DESKTOP_BAR/fonts/meter.conf"
 export BAR_LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/polybar"
 mkdir -p "$BAR_LOG_DIR"
+# The native module disables itself if the sound server is not ready at login.
+# Probe only once. Keep a slower, usable volume control until the next bar reload.
+audio=pulseaudio
+if ! timeout 1 pamixer --get-volume >/dev/null 2>&1; then
+    audio=volume-fallback
+fi
 monitors=$(polybar --list-monitors)
 primary=$(printf '%s\n' "$monitors" | awk '/\(primary\)/ {sub(/:.*/, "", $1); print $1; exit}')
 if [ -z "$primary" ]; then
@@ -14,12 +20,16 @@ fi
 printf '%s\n' "$monitors" | while IFS= read -r line; do
     monitor=${line%%:*}
     [ -n "$monitor" ] || continue
+    # 登录和重新接入外屏时各检查一次。校正不可用时照常启动顶栏。
+    if [ "$monitor" = HDMI-0 ]; then
+        /usr/bin/python3 -B "$DESKTOP_BAR/../x11/hdmi_levels.py" apply || :
+    fi
     # 重复运行时不叠加顶栏，也不结束其他 X 会话上的进程。
     if xwininfo -name "polybar-main_$monitor" >/dev/null 2>&1; then
         continue
     fi
     left_modules="system-mark xworkspaces"
-    right_modules="input-method brightness pulseaudio wlan battery notifications power"
+    right_modules="input-method brightness $audio wlan battery notifications power"
     if [ "$monitor" = "$primary" ]; then
         left_modules="$left_modules spectrum"
         right_modules="tray $right_modules"
@@ -28,8 +38,8 @@ printf '%s\n' "$monitors" | while IFS= read -r line; do
     mode=$(printf '%s' "$line" | awk -F'[: +]+' '{print $2}')
     (
         export DESKTOP_SCALE=1
-        case "$mode" in
-            3840x2160|2160x3840|4096x2160|2160x4096)
+        case "$(/usr/bin/python3 -B "$DESKTOP_BAR/../x11/scale_policy.py" "$mode")" in
+            2)
                 export DESKTOP_SCALE=1.5 BAR_HEIGHT=54px BAR_BORDER_BOTTOM_SIZE=6px
                 export BAR_LINE_SIZE=3px BAR_TRAY_SIZE=24px BAR_TRAY_SPACING=8px
                 export BAR_FONT_0="JetBrains Mono:pixelsize=22;6"

@@ -40,6 +40,12 @@ if command -v dbus-update-activation-environment >/dev/null 2>&1 &&
     fi
 fi
 
+# 登录时补齐离线安装的入口，之后仅由 systemd 监听系统应用目录。
+if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/debian-desktop-scale.path" ]; then
+    systemctl --user --no-block start debian-desktop-scale.path debian-desktop-scale.service ||
+        printf '%s\n' '缩放入口自动刷新不可用，可运行 scripts/install-app-scale.py --refresh' >&2
+fi
+
 # 显式导出输入法环境变量，确保终端、浏览器和 GTK/Qt 应用都能调起 fcitx5。
 export XMODIFIERS="@im=fcitx"
 export GTK_IM_MODULE="fcitx"
@@ -49,13 +55,18 @@ export SDL_IM_MODULE="fcitx"
 # 每个 X11 会话都替换遗留的 fcitx5，确保 XIM 注册到当前 X Server。
 # 否则旧进程仍可服务使用 D-Bus 的浏览器，但 st 等 XIM 客户端无法输入中文。
 if command -v fcitx5 >/dev/null 2>&1; then
-    fcitx5 -rd >/dev/null 2>&1 || true
+    ime="$HOME/workspace/personal/debian-desktop/fcitx5/launch.sh"
+    if [ -x "$ime" ]; then
+        "$ime" >/dev/null 2>&1 || true
+    else
+        fcitx5 -rd >/dev/null 2>&1 || true
+    fi
 fi
 
-# 先启用用户启动入口，让常驻 Flameshot 和后续应用都能按屏幕选择缩放。
+# 先启用用户启动入口，让常驻 Flameshot 和截图快捷键都使用 X11 原生像素坐标。
 export PATH="$HOME/.local/bin:$PATH"
 
-# 常驻 Flameshot，使 PrintScreen 截图写入 X11 剪贴板后能够继续粘贴。
+# 常驻 Flameshot，使 Alt + Shift + A 截图写入 X11 剪贴板后能够继续粘贴。
 if command -v flameshot >/dev/null 2>&1; then
     flameshot >/dev/null 2>&1 &
 fi

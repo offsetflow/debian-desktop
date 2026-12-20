@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh per-user display scaling launchers
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/workspace/personal/debian-desktop/scripts/install-app-scale.py --refresh
