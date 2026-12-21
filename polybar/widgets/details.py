@@ -8,7 +8,7 @@ os.environ['GDK_SCALE'] = '1'
 os.environ.setdefault('NO_AT_BRIDGE','1')
 
 from gi.repository import Gio, GLib
-from bridge import Panel, PanelNotReady, bar_id, CLIENTS
+from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
 from instances import panels
 from music import Player
@@ -16,6 +16,11 @@ from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
 
 NOTE = '  %{F#8dccff}%{F-}  '
+
+
+def panel_action(pid, action):
+    Gio.Subprocess.new(['polybar-msg', '-p', pid, 'action', action],
+                       Gio.SubprocessFlags.STDOUT_SILENCE)
 
 
 class Desktop(Spectrum):
@@ -26,6 +31,7 @@ class Desktop(Spectrum):
         self.tries = 0
         self.clients = set()
         self.blocked = set()
+        self.floating = set()
         self.input_state = None
         self.input_pending = False
 
@@ -47,6 +53,7 @@ class Desktop(Spectrum):
             self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
                                       Gio.DBusSignalFlags.NONE,self.changed)
             self.refresh_windows()
+            self.refresh_layout()
             self.panel.lib.panel_ready(os.getpid())
             self.read_input_state()
             GLib.timeout_add_seconds(1, self.read_input_state)
@@ -56,6 +63,17 @@ class Desktop(Spectrum):
             traceback.print_exc()
             self.loop.quit()
         return False
+
+    def refresh_layout(self):
+        # The primary event loop serves both bars, including empty workspaces.
+        floating = {str(pid) for bar in self.panel.numbers(FLOAT_BARS)
+                    for pid in self.panel.numbers(WM_PID, bar)}
+        changed = self.floating ^ floating
+        if changed:
+            for pid in changed.intersection(panels()):
+                action = '#floating.hook.' + ('1' if pid in floating else '0')
+                panel_action(pid, action)
+            self.floating = floating
 
     def read_input_state(self):
         # Fcitx5's Controller1 exposes State(), but no per-context StateChanged.
@@ -77,8 +95,7 @@ class Desktop(Spectrum):
             return
         self.input_state = state
         for pid in panels():
-            Gio.Subprocess.new(['polybar-msg', '-p', pid, 'action', '#input-method.hook.0'],
-                               Gio.SubprocessFlags.STDOUT_SILENCE)
+            panel_action(pid, '#input-method.hook.0')
 
     def show(self,line):
         super().show(line or NOTE)
@@ -147,6 +164,8 @@ class Desktop(Spectrum):
             self.peek.disarm()
             if not self.peek.get_visible():
                 self.peek.spans = {}
+        elif kind=='F':
+            self.refresh_layout()
         elif kind=='M':
             if self.panel.wm_class(e.win) in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
                 self.blocked.add(e.win)

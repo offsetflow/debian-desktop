@@ -14,6 +14,7 @@ from layout import Box
 
 CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME = range(7)
 CLIENT_INFO = 9
+FLOAT_BARS, WM_PID = 11, 12
 LIB = Path.home()/'.local/lib/debian-desktop/libdetails.so'
 
 
@@ -86,8 +87,8 @@ class Panel:
         count = self.lib.panel_property(win,key,dest,size)
         return dest.raw[:count]
 
-    def numbers(self, key):
-        data = self.prop(key)
+    def numbers(self, key, win=0):
+        data = self.prop(key, win)
         return list(struct.unpack('='+str(len(data)//4)+'I',data)) if len(data)%4 == 0 else []
 
     def first(self, key):

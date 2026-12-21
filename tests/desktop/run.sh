@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps|portal|quit) size=5760x2160 ;;
+    hidpi|lock-hidpi|apps|portal|quit|transfer) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
     details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
@@ -87,8 +87,8 @@ printf 'firefox\nmpv\nnvim\nst\nthunar\n' >"$tmp/.cache/dmenu_run"
 export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"
 export XDG_CACHE_HOME="$tmp/.cache" XDG_STATE_HOME="$tmp/.local/state" XDG_DATA_HOME="$tmp/.local/share"
 export MONITOR=screen
-if [[ $mode == dual || $mode == lock-dual || $mode == *hidpi || $mode == apps || $mode == portal || $mode == quit ]];then
-    if [[ $mode == *hidpi || $mode == apps || $mode == portal || $mode == quit ]]; then
+if [[ $size == 2560x800 || $size == 5760x2160 ]]; then
+    if [[ $size == 5760x2160 ]]; then
         xrandr --setmonitor left 1920/344x1080/194+0+0 none
         xrandr --setmonitor right 3840/526x2160/296+1920+0 screen
         export LOCKSCREEN_MONITORS="1920x1080+0+0 3840x2160+1920+0"

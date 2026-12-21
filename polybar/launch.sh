@@ -28,7 +28,7 @@ printf '%s\n' "$monitors" | while IFS= read -r line; do
     if xwininfo -name "polybar-main_$monitor" >/dev/null 2>&1; then
         continue
     fi
-    left_modules="system-mark xworkspaces"
+    left_modules="system-mark floating xworkspaces"
     right_modules="input-method brightness $audio wlan battery notifications power"
     if [ "$monitor" = "$primary" ]; then
         left_modules="$left_modules spectrum"

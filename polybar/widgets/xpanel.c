@@ -15,11 +15,12 @@ static uint8_t esc_key;
 static uint32_t registered;
 
 enum { CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME, MUSIC,
-       READY, CLIENT_INFO, SWAP, NUMBER };
+       READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, NUMBER };
 static const char *const props[NUMBER] = {
     "_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_VIEWPORT",
     "_NET_DESKTOP_NAMES", "WM_CLASS", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME",
-    "_DWM_LUMEN_MUSIC", "_DWM_LUMEN_DETAILS", DWM_CLIENT_INFO, DWM_SWAP
+    "_DWM_LUMEN_MUSIC", "_DWM_LUMEN_DETAILS", DWM_CLIENT_INFO, DWM_SWAP,
+    DWM_FLOAT_BARS, "_NET_WM_PID"
 };
 static xcb_atom_t atoms[NUMBER];
 
@@ -147,7 +148,8 @@ int panel_next(Event *event) {
             } else if (p->atom == atoms[CLIENTS] || p->atom == atoms[NAMES] ||
                        p->atom == atoms[CURRENT] || p->atom == atoms[VIEWPORT]) {
                 kind = 'R';
-            } else if (p->atom == atoms[WM_CHECK]) kind = 'Q';
+            } else if (p->atom == atoms[FLOAT_BARS]) kind = 'F';
+            else if (p->atom == atoms[WM_CHECK]) kind = 'Q';
         } else if (t == XCB_MAP_NOTIFY || t == XCB_UNMAP_NOTIFY ||
                    t == XCB_DESTROY_NOTIFY || t == XCB_CONFIGURE_NOTIFY) {
             /* All four event layouts begin with event, window. */

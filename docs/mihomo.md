@@ -1,6 +1,6 @@
 # mihomo 代理管理
 
-本机使用 `mihomo core + YAML 配置 + shell 脚本` 替代 `clash-verge` 图形界面。
+桌面日常使用 FlClash。`Alt + Shift + P` 打开或聚焦 FlClash 主窗口。以下脚本适用于独立运行的 Mihomo，使用前请确认端口没有被其他代理占用。
 
 mihomo 是可选组件，不由主 `prepare.sh` 自动安装。首次使用前安装下载和解压依赖：
 
@@ -77,15 +77,7 @@ external-controller: 127.0.0.1:9090
 
 ## 选择节点
 
-在 dwm 中按：
-
-```text
-Alt + Shift + P
-```
-
-脚本会先选择 `Selector` 策略组，再使用 dmenu 选择节点。
-
-在终端或 SSH 中直接运行时会使用 fzf：
+单独启动 Mihomo 后，在图形终端运行选择器可用 dmenu 选择策略组和节点。指定显示器可使用 `mihomo/select.sh --monitor 0`。无图形环境时使用 fzf。
 
 ```bash
 ~/workspace/personal/debian-desktop/mihomo/select.sh

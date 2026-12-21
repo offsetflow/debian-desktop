@@ -224,7 +224,8 @@ static void motionnotify(XEvent *e);
 static void movemouse(const Arg *arg);
 static Client *nexttiled(Client *c);
 static unsigned int numtiledvisible(Monitor *m);
-static int isfullscreenlikefloating(Client *c);
+static int fillsworkarea(const Client *c);
+static void openflclash(const Arg *arg);
 static void pop(Client *c);
 static void previewallwin(const Arg *arg);
 static void propertynotify(XEvent *e);
@@ -271,6 +272,7 @@ static void updatecurrentdesktop(void);
 static void updatebarpos(Monitor *m);
 static void updatebars(void);
 static void updateclientlist(void);
+static void updatefloatbars(void);
 static int updategeom(void);
 static void updatenumlockmask(void);
 static void updatesizehints(Client *c);
@@ -314,7 +316,7 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 };
 static Atom wmatom[WMLast], netatom[NetLast];
 static FILE *quitmenu;
-static Atom clientinfoatom, swapatom;
+static Atom clientinfoatom, swapatom, floatbarsatom;
 static Cur *cursor[CurLast];
 static Clr **scheme;
 static Display *dpy;
@@ -777,10 +779,13 @@ configurerequest(XEvent *e)
 	XWindowChanges wc;
 
 	if ((c = wintoclient(ev->window))) {
-		if (ev->value_mask & CWBorderWidth)
+		m = c->mon;
+		if (c->isfullscreen)
+			configure(c);
+		else if (ev->value_mask & CWBorderWidth)
 			c->bw = ev->border_width;
-		else if (c->isfloating || !selmon->lt[selmon->sellt]->arrange) {
-			m = c->mon;
+		else if (c->isfloating || !m->lt[m->sellt]->arrange) {
+			int oldbw = c->bw;
 			if (ev->value_mask & CWX) {
 				c->oldx = c->x;
 				c->x = m->mx + ev->x;
@@ -801,6 +806,9 @@ configurerequest(XEvent *e)
 				c->x = m->mx + (m->mw / 2 - WIDTH(c) / 2); /* center in x direction */
 			if ((c->y + c->h) > m->my + m->mh && c->isfloating)
 				c->y = m->my + (m->mh / 2 - HEIGHT(c) / 2); /* center in y direction */
+			c->bw = shouldhideborder(c) ? 0 : monitorpx(m, borderpx);
+			if (c->bw != oldbw)
+				syncborder(c);
 			if ((ev->value_mask & (CWX|CWY)) && !(ev->value_mask & (CWWidth|CWHeight)))
 				configure(c);
 			if (ISVISIBLE(c))
@@ -1585,14 +1593,36 @@ numtiledvisible(Monitor *m)
 	return n;
 }
 
+/* A clamped float leaves room for its frame. Only a window whose content
+ * fills the entire work area should expand on the next monitor. */
 int
-isfullscreenlikefloating(Client *c)
+fillsworkarea(const Client *c)
 {
-	return c && c->isfloating && !c->isfullscreen && c->mon &&
-		c->x == c->mon->wx &&
-		c->y == c->mon->wy &&
-		WIDTH(c) == c->mon->ww &&
-		HEIGHT(c) == c->mon->wh;
+	return c->x == c->mon->wx && c->y == c->mon->wy &&
+		c->w == c->mon->ww && c->h == c->mon->wh;
+}
+
+void
+openflclash(const Arg *arg)
+{
+	Monitor *m;
+	Client *c;
+
+	/* The exact class/instance match excludes dialogs and transient windows. */
+	for (m = mons; m; m = m->next)
+		for (c = m->stack; c; c = c->snext)
+			if (c->floatrule == &hidpifloats[FlClashMain]) {
+				if (m != selmon) {
+					unfocus(selmon->sel, 1);
+					selmon = m;
+				}
+				if (!ISVISIBLE(c))
+					view(&(Arg){ .ui = c->tags & -c->tags });
+				focus(c);
+				restack(m);
+				return;
+			}
+	spawn(arg);
 }
 
 void
@@ -2008,6 +2038,7 @@ setlayout(const Arg *arg)
 	if (arg && arg->v)
 		selmon->lt[selmon->sellt] = (Layout *)arg->v;
 	strncpy(selmon->ltsymbol, selmon->lt[selmon->sellt]->symbol, sizeof selmon->ltsymbol);
+	updatefloatbars();
 	if (selmon->sel)
 		arrange(selmon);
 	else
@@ -2068,6 +2099,7 @@ setup(void)
 	closingatom = XInternAtom(dpy, "_LUMEN_CLOSING", False);
 	clientinfoatom = XInternAtom(dpy, DWM_CLIENT_INFO, False);
 	swapatom = XInternAtom(dpy, DWM_SWAP, False);
+	floatbarsatom = XInternAtom(dpy, DWM_FLOAT_BARS, False);
 	wmatom[WMProtocols] = XInternAtom(dpy, "WM_PROTOCOLS", False);
 	wmatom[WMDelete] = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
 	wmatom[WMState] = XInternAtom(dpy, "WM_STATE", False);
@@ -2136,6 +2168,7 @@ setviewport(void){
 			data[(i * TAGSLENGTH + j) * 2 + 1] = m->wy;
 		}
 	XChangeProperty(dpy, root, netatom[NetDesktopViewport], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, TAGSLENGTH * n * 2);
+	updatefloatbars();
 }
 
 void
@@ -2175,7 +2208,7 @@ spawn(const Arg *arg)
 {
 	struct sigaction sa;
 
-	if (arg->v == dmenucmd || arg->v == mihomoselectcmd)
+	if (arg->v == dmenucmd)
 		dmenumon[0] = '0' + selmon->num;
 	if (fork() == 0) {
 		if (dpy)
@@ -2222,13 +2255,17 @@ tagmon(const Arg *arg)
 	/* Keyboard transfers retain the relative position of floating windows.
 	 * A mouse transfer already has the final pointer-relative coordinates. */
 	if (!c->isfullscreen && ((!c->floatrule && c->isfloating) || !m->lt[m->sellt]->arrange)) {
-		int width = MIN(c->w, MAX(1, m->ww - 2 * c->bw));
-		int height = MIN(c->h, MAX(1, m->wh - 2 * c->bw));
+		int fill = !c->floatrule && !c->isfixed && fillsworkarea(c);
+		int bw = fill ? 0 : monitorpx(m, borderpx);
+		int width = fill ? m->ww : MIN(c->w, MAX(1, m->ww - 2 * bw));
+		int height = fill ? m->wh : MIN(c->h, MAX(1, m->wh - 2 * bw));
 		int dx = (c->x - c->mon->wx) * m->ww / MAX(1, c->mon->ww);
 		int dy = (c->y - c->mon->wy) * m->wh / MAX(1, c->mon->wh);
+
+		c->bw = bw;
 		publishmotion(c->win, m, DWM_FLOAT, 0, None, c->motion);
-		resizeclient(c, m->wx + MAX(0, MIN(dx, m->ww - width - 2 * c->bw)),
-			m->wy + MAX(0, MIN(dy, m->wh - height - 2 * c->bw)), width, height);
+		resizeclient(c, m->wx + MAX(0, MIN(dx, m->ww - width - 2 * bw)),
+			m->wy + MAX(0, MIN(dy, m->wh - height - 2 * bw)), width, height);
 	}
 	sendmon(c, m);
 }
@@ -2353,12 +2390,11 @@ unfocus(Client *c, int setfocus)
 int
 shouldhideborder(Client *c)
 {
-	return c && ISVISIBLE(c) && (
-		(!c->isfloating && !c->isfullscreen &&
-		 c->mon && c->mon->lt[c->mon->sellt]->arrange &&
-		 numtiledvisible(c->mon) == 1) ||
-		isfullscreenlikefloating(c)
-	);
+	if (!c || !c->mon || !ISVISIBLE(c) || c->isfullscreen)
+		return 0;
+	if (c->isfloating || !c->mon->lt[c->mon->sellt]->arrange)
+		return fillsworkarea(c);
+	return numtiledvisible(c->mon) == 1;
 }
 
 void
@@ -2483,6 +2519,20 @@ updatecurrentdesktop(void)
 		return;
 	last = data[0];
 	XChangeProperty(dpy, root, netatom[NetCurrentDesktop], XA_CARDINAL, 32, PropModeReplace, (unsigned char *)data, 1);
+}
+
+void
+updatefloatbars(void)
+{
+	Monitor *m;
+	Window bars[countmonitors()];
+	int n = 0;
+
+	for (m = mons; m; m = m->next)
+		if (m->barwin && !m->lt[m->sellt]->arrange)
+			bars[n++] = m->barwin;
+	XChangeProperty(dpy, root, floatbarsatom, XA_WINDOW, 32, PropModeReplace,
+		(unsigned char *)bars, n);
 }
 
 int

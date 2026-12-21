@@ -63,6 +63,8 @@ cd ~/workspace/personal/debian-desktop
 
 ### 跨屏缩放
 
+用 `Alt + Shift + ,` 或 `Alt + Shift + .` 移动窗口时，dwm 按来源屏的工作区判断窗口是否铺满。内容正好铺满的浮窗会适配目标工作区，普通小窗保留物理尺寸和相对位置。两屏的布局独立，应用请求改变尺寸时以窗口所在屏为准。鼠标拖动、F11 全屏和专用居中浮窗继续使用各自的规则。
+
 按 `Alt + Shift + ,` 或 `Alt + Shift + .` 移动当前窗口。支持的程序在 4K 屏按 **200%** 绘制，在内屏按 **100%** 绘制。移动后焦点可能留在原屏，先把鼠标移到目标窗口再按反向快捷键。两屏保持原生分辨率和刷新率，全局 Xft DPI 不变。
 
 首次安装或更新模块后，需要完全退出对应应用一次，包括托盘进程，再从 `Alt + P` 或用户菜单启动。之后跨屏无需重启。已经以 `--force-device-scale-factor=2` 运行的进程不会被强行关闭。手动指定的比例优先。
@@ -80,6 +82,8 @@ cd ~/workspace/personal/debian-desktop
 更新缩放模块时执行 `./scripts/install-app-scale-modules.sh` 和 `./scripts/install-app-scale.py`。前者使用 `prepare.sh` 已列出的 GTK3、GLib 和 X11 开发依赖。后者在存在支持的 IDE 时生成 `~/.local/lib/debian-desktop/dwm-jbr25.jar`。用 `./tests/desktop/run.sh apps` 可在隔离的双屏 dwm 会话检查启动参数、GTK 比例和跨屏快捷键。
 
 ### 应用入口
+
+- `Alt + Shift + P` 优先聚焦现有 FlClash 主窗口，必要时切换屏幕和工作区。没有受管主窗口时，调用与应用菜单相同的 `FlClash` 入口，无需配置独立的 Mihomo 控制端口。
 
 - 标准网页和 HTML 文件默认使用 Google Chrome，`codex://` 保留给 ChatGPT。应用入口生成器对只含常规字符的可执行路径省去双引号，避免本机 xdg-utils 1.2.1 把引号当作文件名的一部分。保留需要引号的路径和原有启动参数。运行 `xdg-settings check default-web-browser google-chrome.desktop` 应返回 `yes`。用 `python3 -B tests/browser_entries_test.py` 在临时目录验证网页与自定义协议。
 - 系统桌面入口变化时自动刷新。要重新生成受管理的菜单、编译 JetBrains 适配器或登记手动安装的 IDE，运行 `./scripts/install-app-scale.py`。脚本在 `~/.local/bin/` 和 `~/.local/share/applications/` 中为已安装且受支持的程序生成入口，保留自定义命令和同名个人菜单。原有 JetBrains 和 Memory Analyzer 链接目标保存在 `~/.local/lib/debian-desktop/native/`。直接运行 `/usr/bin/spotify` 等厂商路径会跳过自动缩放。
@@ -110,6 +114,7 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 
 ## 顶栏和弹层
 
+- `Alt + F` 开启整屏浮动布局后，对应顶栏显示琥珀色叠窗图标。按 `Alt + T` 回到平铺。单个浮窗不触发图标。dwm 在布局或显示器变化时更新根窗口属性 `_DWM_LUMEN_FLOAT_BARS`，主屏组件通过现有 XCB 事件循环通知对应的 Polybar。升级时同时安装 dwm 和 `libdetails.so`，用 `./tests/desktop/run.sh transfer` 验证。
 - dwm 会话的输入法状态由 Polybar 显示，左键点击「中 / EN」切换输入法，右键打开 Fcitx5 设置。没有输入上下文时显示键盘图标。用户版 Classic UI 通过 `fcitx5/polybar-tray.patch` 仅在启动脚本指定时停用自己的 XEmbed 托盘图标。Flameshot 和其他应用仍由原生托盘显示。回退到系统版输入法时，原生输入法图标可能重新出现。
 - 两屏分别订阅默认音频输出的音量事件。启动时声音服务暂不可用，会改用每 5 秒读取一次的后备模块，下次启动顶栏时重试原生模块。滚轮每次改变 5%，右键静音，左键打开音量控制。
 - 主屏组件通过 Fcitx5 的 D-Bus 接口每秒异步查询一次状态，只在变化时刷新同一 X 会话的两条顶栏。亮度状态每屏独立读取，使用 `xrandr --current --verbose`，避免重新探测显示器。
@@ -149,7 +154,7 @@ for test in scale_policy scale_registry scale_discovery browser_entries
 do
     /usr/bin/python3 -B "tests/${test}_test.py" || break
 done
-for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi apps portal lock-hidpi quit
+for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi transfer apps portal lock-hidpi quit
 do
     ./tests/desktop/run.sh "$mode" || break
 done

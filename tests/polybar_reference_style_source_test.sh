@@ -13,12 +13,12 @@ fail() {
 }
 
 grep -Fq 'height = ${env:BAR_HEIGHT:36px}' "$config"     || fail "bar should match the approved 36px visual height"
-grep -Fq 'modules-left = ${env:POLYBAR_LEFT_MODULES:system-mark xworkspaces}' "$config"     || fail "use per-monitor left modules"
+grep -Fq 'modules-left = ${env:POLYBAR_LEFT_MODULES:system-mark floating xworkspaces}' "$config"     || fail "use per-monitor left modules"
 grep -Eq '^[[:space:]]*modules-center[[:space:]]*=[[:space:]]*date[[:space:]]*$' "$config"     || fail "date should remain centered"
 grep -Fq 'modules-right = ${env:POLYBAR_RIGHT_MODULES:input-method brightness pulseaudio wlan battery notifications power}' "$config"     || fail "right modules should be injected per monitor"
 ! grep -Eq '^[[:space:]]*modules-left.*xwindow' "$config"     || fail "window title module should not duplicate dynamic workspace names"
 
-for module in system-mark xworkspaces spectrum date tray input-method brightness pulseaudio wlan battery notifications power; do
+for module in system-mark floating xworkspaces spectrum date tray input-method brightness pulseaudio wlan battery notifications power; do
     grep -Fq "[module/$module]" "$config" || fail "missing module: $module"
 done
 
