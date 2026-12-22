@@ -15,7 +15,7 @@ x11_runtime=(
     xserver-xorg-input-libinput
     xinit
     x11-xserver-utils
-    # xev 监听显示器插拔，xprop 用于检查窗口和还原 CAVA 全屏状态。
+    # xprop 用于检查窗口和还原 CAVA 全屏状态。
     x11-utils
     dbus-x11
     # 浏览器和 FlClash 等应用通过 GTK Portal 选择文件和目录。
@@ -138,6 +138,9 @@ suckless_headers=(
     libxrender-dev
     # xwinwrap 编译需要的 X Shape 扩展头文件。
     libxext-dev
+    # HDMI 校色只通过 RandR Gamma 写入，NV-CONTROL 读取实际色彩格式。
+    libxrandr-dev
+    libxnvctrl-dev
 )
 
 # 仅编译用户级 Fcitx5 X11 候选框，复用系统输入引擎和词库。
@@ -154,7 +157,7 @@ fcitx_headers=(
     libxcb-keysyms1-dev
 )
 
-# Lumen 和顶栏交互组件共用的 XCB、OpenGL 与字体开发依赖。
+# Lumen、顶栏和显示器事件监听共用的 XCB、OpenGL 与字体开发依赖。
 picom_headers=(
     libx11-xcb-dev
     libxcb1-dev

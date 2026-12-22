@@ -2,13 +2,16 @@
 
 xrandr_bin="${XRANDR_BIN:-xrandr}"
 monitor="${MONITOR:-}"
+action="${1:-get}"
 
 # 保留外屏的高亮校正。直接使用 --brightness 会替换整张曲线并引起偏色。
 if [ "$monitor" = HDMI-0 ] && [ -z "${XRANDR_BIN:-}" ]; then
-    base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-    /usr/bin/python3 -B "$base/../x11/hdmi_levels.py" "${1:-get}" && exit 0
-    # 只有不适用时才回到通用控制。插拔期间读写失败时不改其他屏幕。
-    [ "$?" -eq 3 ] || exit 0
+    "$HOME/.local/lib/debian-desktop/hdmi-levels" "$action"
+    case $? in
+        0) exit 0 ;;
+        3) : ;;  # EDID 明确属于另一型号，沿用通用控制。
+        *) [ "$action" = get ] || exit 1 ;;  # 识别不完整时只读，不能覆盖校色。
+    esac
 fi
 
 current_brightness() {
@@ -31,17 +34,17 @@ current_brightness() {
 current="$(current_brightness)"
 case "$current" in
     ''|*[!0-9.]*)
-        [ "${1:-get}" = "get" ] && printf '%s\n' "☀ --"
+        [ "$action" = "get" ] && printf '%s\n' "☀ --"
         exit 0
         ;;
-	esac
-case "${1:-get}" in
+esac
+case "$action" in
     get)
         percentage="$(awk -v value="$current" 'BEGIN { printf "%d", value * 100 + 0.5 }')"
         printf '☀ %s%%\n' "$percentage"
         ;;
     up|down)
-        if [ "$1" = "up" ]; then
+        if [ "$action" = "up" ]; then
             delta="0.05"
         else
             delta="-0.05"

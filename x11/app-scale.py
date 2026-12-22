@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scale_policy import LONG_EDGE, SHORT_EDGE, snapshot
+from scale_policy import LONG_EDGE, SHORT_EDGE, current_scale, snapshot
 from scale_registry import IDE, LOCAL, SYSTEM, SYSTEM_BIN, adapter_for
 
 HOME = Path.home()
@@ -21,7 +21,7 @@ AGENT = NATIVE.parent / "dwm-jbr25.jar"
 
 
 def screen_scale():
-    return snapshot().scale
+    return current_scale()
 
 
 def supported_jbr(exe):
@@ -132,13 +132,20 @@ class Launch:
     def __init__(self, name, args, scale, display=None):
         self.name = name
         self.args = list(args)
-        self.scale = scale
+        self._scale = scale
         self.display = display
         self.env = launch_environment()
         self.x11 = bool(self.env.get("DISPLAY")) and self.env.get("XDG_SESSION_TYPE") != "wayland"
         self.exe = (NATIVE / name).resolve(strict=True) if name in LOCAL else SYSTEM_BIN / name
         self.adapter = adapter_for(name)
         self.automatic = []
+
+    @property
+    def scale(self):
+        # Chromium with a monitor module and explicit user overrides need no probe.
+        if self._scale is None:
+            self._scale = self.display.scale if self.display else screen_scale()
+        return self._scale
 
     def default(self, key):
         if key not in self.env:
@@ -188,7 +195,9 @@ class Launch:
         if any(key in self.env for key in ("QT_SCREEN_SCALE_FACTORS", "QT_SCALE_FACTOR",
                                             "QT_AUTO_SCREEN_SCALE_FACTOR", "QT_ENABLE_HIGHDPI_SCALING")):
             return
-        factors = (self.display or snapshot()).qt_factors() if self.x11 else None
+        if self.x11 and self.display is None:
+            self.display = snapshot()
+        factors = self.display.qt_factors() if self.x11 else None
         if factors:
             self.env["QT_SCREEN_SCALE_FACTORS"] = self.env["DEBIAN_DESKTOP_QT_FACTORS"] = factors
             self.default("QT_AUTO_SCREEN_SCALE_FACTOR")
@@ -256,16 +265,15 @@ def explain(name, display):
 
 if __name__ == "__main__":
     app = Path(sys.argv[0]).name
-    display = snapshot()
     if app == "app-scale.py":
         if sys.argv[1:] == ["--scale"]:
-            print(display.scale)
+            print(screen_scale())
         elif len(sys.argv) == 3 and sys.argv[1] == "--explain":
-            print(json.dumps(explain(sys.argv[2], display), ensure_ascii=False, indent=2))
+            print(json.dumps(explain(sys.argv[2], snapshot()), ensure_ascii=False, indent=2))
         else:
             sys.exit("usage: app-scale.py --scale | --explain COMMAND")
     else:
-        argv, env = command(app, sys.argv[1:], display.scale, display)
+        argv, env = command(app, sys.argv[1:], None)
         try:
             os.execve(argv[0], argv, env)
         except FileNotFoundError:

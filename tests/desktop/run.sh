@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps|portal|quit|transfer) size=5760x2160 ;;
+    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
     details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
@@ -44,7 +44,7 @@ export FIXTURE_REPO="$tmp/workspace/personal/debian-desktop"
 r="$FIXTURE_REPO"
 mkdir -p "$r"/{wallpapers,picom,x11} "$tmp"/{.local/bin,.local/lib/debian-desktop,.runtime,.cache,.config}
 cp -p "$HOME"/.local/bin/{dwm,lumen-dwm-compositor,st,dmenu,dmenu_run,dmenu_path,stest} "$tmp/.local/bin/"
-cp -p "$HOME"/.local/lib/debian-desktop/libdetails.so "$tmp/.local/lib/debian-desktop/"
+cp -p "$HOME"/.local/lib/debian-desktop/{libdetails.so,desktop-randr,hdmi-levels} "$tmp/.local/lib/debian-desktop/"
 # Match the installed symbol font while keeping the test's HOME private.
 symbols="$HOME/.local/share/fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf"
 if [[ -f $symbols ]]; then
@@ -81,7 +81,18 @@ for f in "$tmp"/.local/bin/{systemctl,wpctl}; do
     chmod +x "$f"
 done
 printf '#!/bin/sh\n[ "$1" != get ] || echo "  64%%"\n' >"$r/polybar/audio.sh"
-printf '#!/bin/sh\n[ "$1" != get ] || echo "☀ 80%%"\n' >"$r/polybar/brightness.sh"
+cat >"$r/polybar/brightness.sh" <<'LIGHT'
+#!/bin/sh
+state="$HOME/light-$MONITOR"
+echo "$1" >>"$state.log"
+value=80
+if [ -f "$state" ]; then read -r value <"$state"; fi
+case "$1" in
+    get) printf '☀ %s%%\n' "$value" ;;
+    up) echo "$((value + 5))" >"$state" ;;
+    down) echo "$((value - 5))" >"$state" ;;
+esac
+LIGHT
 printf '#!/bin/sh\necho "EN"\n' >"$r/polybar/input-method.sh"
 printf 'firefox\nmpv\nnvim\nst\nthunar\n' >"$tmp/.cache/dmenu_run"
 export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"

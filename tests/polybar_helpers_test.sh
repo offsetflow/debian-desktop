@@ -48,6 +48,27 @@ grep -Fq -- '--output HDMI-0 --brightness 1.00' "$log"     || fail "brightness s
 MONITOR=HDMI-0 XRANDR_BIN="$tmpdir/xrandr" XRANDR_BRIGHTNESS=0.4 ACTION_LOG="$log" "$brightness" down
 grep -Fq -- '--output HDMI-0 --brightness 0.40' "$log"     || fail "brightness should clamp at forty percent"
 
+# A failed native read/write on the protected HDMI output must never fall
+# through to the generic gamma command. Only an identified other model may.
+mkdir -p "$tmpdir/.local/lib/debian-desktop"
+cat >"$tmpdir/.local/lib/debian-desktop/hdmi-levels" <<'FAKE_HDMI'
+#!/bin/sh
+if [ "$RESULT" = 0 ]; then printf '☀ 95%%\n'; fi
+exit "$RESULT"
+FAKE_HDMI
+chmod +x "$tmpdir/.local/lib/debian-desktop/hdmi-levels"
+native_brightness() {
+    env -u XRANDR_BIN HOME="$tmpdir" PATH="$tmpdir:$PATH" MONITOR=HDMI-0 ACTION_LOG="$log" \
+        RESULT="$1" "$brightness" "$2"
+}
+: >"$log"
+if native_brightness 1 down; then fail "unknown HDMI output must reject adjustment"; fi
+[ ! -s "$log" ] || fail "failed HDMI guard overwrote calibration"
+[ "$(native_brightness 0 up)" = "☀ 95%" ] || fail "use the native readback"
+[ ! -s "$log" ] || fail "native adjustment also ran generic brightness"
+native_brightness 3 down
+grep -Fq -- '--output HDMI-0 --brightness 0.70' "$log" || fail "other HDMI model must retain its control"
+
 cat >"$tmpdir/fcitx5-remote" <<'FAKE_FCITX'
 #!/bin/sh
 if [ "${1:-}" = "-t" ]; then

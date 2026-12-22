@@ -1,9 +1,12 @@
 """One physical-output policy for X11 launchers, native adapters and desktop UI."""
 import os
+from pathlib import Path
+import subprocess
 import sys
 from typing import NamedTuple
 
 SHORT_EDGE, LONG_EDGE = 2160, 3840
+RANDR = Path.home() / ".local/lib/debian-desktop/desktop-randr"
 
 
 def output_scale(width, height):
@@ -45,10 +48,49 @@ class Display(NamedTuple):
         return ';'.join(f'{name}={scale}' for name, scale in factors.items())
 
 
+def _x11():
+    return bool(os.getenv("DISPLAY")) and os.getenv("XDG_SESSION_TYPE") != "wayland"
+
+
+def _query(option):
+    return subprocess.check_output([RANDR, option], text=True, timeout=2,
+                                   stderr=subprocess.DEVNULL).strip("\n")
+
+
+def current_scale():
+    """Most launchers need only the monitor under the pointer."""
+    if not _x11():
+        return 1
+    try:
+        value = _query('--scale')
+        if value in ('1', '2'):
+            return int(value)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return _gdk_snapshot().scale
+
+
 def snapshot():
-    """Read each screen once per launch. A missing display is a safe 1x fallback."""
-    if not os.getenv('DISPLAY') or os.getenv('XDG_SESSION_TYPE') == 'wayland':
+    """Qt and --explain need every output. RandR dimensions are physical pixels."""
+    if not _x11():
         return Display()
+    try:
+        outputs = []
+        selected = None
+        for line in _query('--outputs').splitlines():
+            here, width, height, name = line.split('\t', 3)
+            output = Output(name, int(width), int(height))
+            outputs.append(output)
+            if here == '1':
+                selected = output
+        if selected:
+            return Display(tuple(outputs), selected)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return _gdk_snapshot()
+
+
+def _gdk_snapshot():
     try:
         import gi
         gi.require_version('Gdk', '3.0')

@@ -27,7 +27,7 @@ grep -Fq 'type = custom/ipc' "$config" || fail "input method must not poll per m
 grep -Fq 'type = internal/tray' "$config"     || fail "primary bar should use the native tray"
 grep -Fq 'pin-workspaces = true' "$config"     || fail "workspaces must remain monitor-local"
 grep -Fq 'label-active-background = ${colors.active}' "$config"     || fail "active app tab should use the wallpaper-following overlay"
-grep -Fq '"$DESKTOP_BAR/level.sh" brightness get' "$config"     || fail "brightness module should use the helper"
+grep -Fq 'hook-0 = "$DESKTOP_BAR/level.sh" brightness get' "$config"     || fail "brightness module should use the helper"
 grep -Fq '$DESKTOP_BAR/input-method.sh status' "$config"     || fail "input module should use the helper"
 grep -Fq '%{A1:$DESKTOP_BAR/input-method.sh toggle:}%{A3:fcitx5-config-qt:} <output> %{A}%{A}' "$config" \
     || fail "input label must support left-click toggle and right-click settings"

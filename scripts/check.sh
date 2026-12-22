@@ -26,7 +26,7 @@ check_commands() {
     done
 }
 
-check_commands dwm st dmenu picom lumen-dwm-compositor cava xprop xwininfo xrandr xev polybar-msg \
+check_commands dwm st dmenu picom lumen-dwm-compositor cava xprop xwininfo xrandr polybar-msg \
     polybar dunst dunstify dunstctl startx fcitx5 pipewire wireplumber \
     flameshot feh ffmpeg i3lock-color xss-lock
 
@@ -95,6 +95,9 @@ if ! "$python_bin" -B "$REPO_DIR/x11/app-scale.py" --scale >/dev/null 2>&1; then
     failed=1
 fi
 check_executable "$REPO_DIR/x11/display-events.py"
+check_executable "$REPO_DIR/scripts/install-randr.sh"
+check_executable "$HOME/.local/lib/debian-desktop/desktop-randr"
+check_executable "$HOME/.local/lib/debian-desktop/hdmi-levels"
 check_executable "$REPO_DIR/scripts/install-app-scale.py"
 for app in clion idea MemoryAnalyzer; do
     if [ -L "$HOME/.local/lib/debian-desktop/native/$app" ]; then

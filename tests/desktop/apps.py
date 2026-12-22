@@ -121,10 +121,18 @@ with patch.dict(os.environ, GIO_EXTRA_MODULES='/personal'):
     assert volume['GIO_EXTRA_MODULES'] == '/personal:' + str(launch['VOLUME_MODULE'].parent)
     with patch.dict(os.environ, volume, clear=True):
         assert command('chatgpt', [], 1)[1]['GIO_EXTRA_MODULES'] == '/personal'
+with patch.dict(command.__globals__, screen_scale=lambda: sys.exit('unexpected display probe')):
+    assert command('google-chrome', [], None)[0][1:] == gtk_flags
+    assert command('google-chrome', ['--force-device-scale-factor=1.25'], None)[0][1:] == ['--force-device-scale-factor=1.25']
+    with patch.dict(os.environ, GDK_SCALE='3'):
+        assert command('thunar', [], None)[1]['GDK_SCALE'] == '3'
+print('PASS: dynamic Chromium and user overrides avoid a scale subprocess')
 print('PASS: per-monitor GTK geometry, child process isolation and missing module fallback')
 for x, scale in [(2400, 2), (330, 1), (4580, 2)]:
     move(x, 300)
     assert launch['screen_scale']() == scale
+    assert command('thunar', [], None)[1].get('GDK_SCALE','1') == str(scale)
+    assert set(command('vlc', [], None)[1]['QT_SCREEN_SCALE_FACTORS'].split(';')) == {'left=1','right=2'}
     for name in ('idea', 'clion'):
         option = subprocess.check_output([bin_dir / name], text=True).strip()
         if scale == 1:

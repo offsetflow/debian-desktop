@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_STATE_HOME="$tmp/state"
 export DISPLAY=:lumen-fixture PATH="$tmp/bin:$PATH" LOG="$tmp/actions"
-mkdir -p "$tmp/bin" "$tmp/x11" "$tmp/lockscreen" "$tmp/polybar/widgets" "$tmp/wallpapers"
+mkdir -p "$tmp/.local/lib/debian-desktop" "$tmp/bin" "$tmp/x11" "$tmp/lockscreen" "$tmp/polybar/widgets" "$tmp/wallpapers"
 cp "$repo"/polybar/widgets/instances.py "$tmp/polybar/widgets/"
 cp "$repo"/x11/display-events.py "$repo"/x11/monitors.py "$tmp/x11/"
 for f in lockscreen/lock.sh polybar/launch.sh wallpapers/set-wallpaper.sh; do
@@ -43,29 +43,24 @@ case "$1" in
         if [ "$2" = HDMI-0 ]; then touch "$HOME/external"; else rm -f "$HOME/external"; fi ;;
 esac
 XR
-cat >"$tmp/bin/xev" <<'EV'
+watcher="$tmp/.local/lib/debian-desktop/desktop-randr"
+cat >"$watcher" <<'EV'
 #!/bin/sh
-event='RRNotify event, subtype XRROutputChangeNotifyEvent'
-wait_for_refresh() {
-    for i in $(seq 1 130); do
-        if [ "$(grep -c lockscreen "$LOG" 2>/dev/null || :)" = "$1" ]; then return; fi
-        sleep .05
-    done
-    exit 1
-}
-echo "$event"
+set -eu
+[ "$1" = --watch ]
+shift
+# Each invocation represents one debounced event. Keep the callback synchronous.
+"$@"
 touch "$HOME/plugged"
-echo "$event"
-wait_for_refresh 1
+"$@"
 touch "$HOME/ready"
-echo "$event"
-echo "$event"
-wait_for_refresh 2
+"$@"
+"$@"
 rm -f "$HOME/plugged"
-echo "$event"
-echo "$event"
+"$@"
+"$@"
 EV
-chmod +x "$tmp/bin/xrandr" "$tmp/bin/xev"
+chmod +x "$tmp/bin/xrandr" "$watcher"
 "$tmp/x11/display-events.py" right 2>"$tmp/log"
 grep -Fxq -- '--output HDMI-0 --primary --mode 0x1c0 --right-of DP-2 --output DP-2 --auto' "$LOG"
 grep -Fxq -- '--output DP-2 --primary --auto --pos 0x0' "$LOG"

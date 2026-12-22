@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -B
 """React to physical output changes in this X session, never to focus or tag changes."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -40,42 +41,56 @@ def refresh():
         print(f"display lock cache: {exc}", file=sys.stderr, flush=True)
 
 
+def signature(outputs):
+    return json.dumps({name: vars(output) for name, output in outputs.items()}, sort_keys=True)
+
+
+def remember(lock, state):
+    lock.seek(0)
+    lock.truncate()
+    lock.write(state)
+    lock.flush()
+
+
+def apply_change(position, lock):
+    lock.seek(0)
+    previous = lock.read()
+    now = snapshot()
+    if not now or signature(now) == previous:
+        return
+    # configure() re-probes in a bounded loop and verifies the applied layout.
+    applied = signature(configure(position))
+    if applied != previous:
+        refresh()
+        remember(lock, applied)
+
+
 def watch(position):
     runtime = Path(os.getenv("XDG_RUNTIME_DIR") or Path.home()/".cache")
     runtime.mkdir(parents=True, exist_ok=True)
     display = os.environ["DISPLAY"].replace("/", "_")
-    with (runtime/f"dwm-display-{display}.lock").open("a") as lock:
+    with (runtime/f"dwm-display-{display}.lock").open("a+") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        previous = snapshot()
-        # xev exits when this X server goes away. No periodic hardware polling.
-        cmd = ["stdbuf", "-oL", "xev", "-root", "-event", "randr", "-1"]
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True,
-                              env=dict(os.environ, LC_ALL="C")) as source:
-            for line in source.stdout:
-                if "XRROutputChangeNotifyEvent" not in line:
-                    continue
-                try:
-                    now = snapshot()
-                    if now == previous:
-                        continue
-                    time.sleep(.45)
-                    now = snapshot()
-                    if not now or now == previous:
-                        continue
-                    # A mode list can arrive after the cable event. Commit only
-                    # a verified layout, so failed changes remain retryable.
-                    applied = configure(position)
-                    if applied != previous:
-                        refresh()
-                    previous = applied
-                except (subprocess.SubprocessError, OSError, RuntimeError) as exc:
-                    print(f"display change: {exc}", file=sys.stderr, flush=True)
+        # Replace this process. The listener holds the per-display lock and passes
+        # the last verified snapshot only to its short-lived change handler.
+        remember(lock, signature(snapshot()))
+        os.set_inheritable(lock.fileno(), True)
+        listener = Path.home()/".local/lib/debian-desktop/desktop-randr"
+        os.execv(listener, [listener, "--watch", Path(__file__).resolve(), "--change",
+                            position, str(lock.fileno())])
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["right"], ["left"]):
-        raise SystemExit("usage: display-events.py left|right")
-    watch(sys.argv[1])
+    if sys.argv[1:] in (["right"], ["left"]):
+        watch(sys.argv[1])
+    elif len(sys.argv) == 4 and sys.argv[1] == "--change" and sys.argv[2] in ("left", "right"):
+        try:
+            with os.fdopen(int(sys.argv[3]), "r+") as lock:
+                apply_change(sys.argv[2], lock)
+        except (subprocess.SubprocessError, OSError, RuntimeError, ValueError) as exc:
+            sys.exit(f"display change: {exc}")
+    else:
+        sys.exit("usage: display-events.py left|right")

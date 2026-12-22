@@ -19,13 +19,16 @@ mkdir -p "$test_home/.config/picom" \
     "$stub_dir"
 
 for command_name in \
-    lumen-dwm-compositor cava dunstify xprop xwininfo xrandr xev polybar-msg \
+    lumen-dwm-compositor cava dunstify xprop xwininfo xrandr polybar-msg \
     dwm st dmenu readelf picom polybar dunst dunstctl gsimplecal python3 startx fcitx5 pipewire wireplumber \
     flameshot feh ffmpeg mpv flock systemd-run i3lock-color xss-lock nsxiv thunar zsh fzf fd rg nvim lua fdfind
 do
     printf '#!/bin/sh\nexit 0\n' >"$stub_dir/$command_name"
     chmod +x "$stub_dir/$command_name"
 done
+mkdir -p "$test_home/.local/lib/debian-desktop"
+ln -s "$stub_dir/xrandr" "$test_home/.local/lib/debian-desktop/desktop-randr"
+ln -s "$stub_dir/xrandr" "$test_home/.local/lib/debian-desktop/hdmi-levels"
 ln -s "$stub_dir/lumen-dwm-compositor" "$test_home/.local/bin/lumen-dwm-compositor"
 ln -s lumen-dwm-compositor "$test_home/.local/bin/picom"
 printf '#!/bin/sh\nexit 0\n' >"$test_home/.local/bin/mise"

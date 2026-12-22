@@ -9,6 +9,7 @@
 | 路径 | 主要职责 | 修改后如何生效 |
 | --- | --- | --- |
 | `x11/xinitrc`、`x11/setup-monitors.sh`、`x11/monitors.py` | 显示器、壁纸、输入法、Lumen、通知、锁屏和最终的 dwm 进程 | 下次启动 X11 |
+| `x11/desktop-randr.c`、`x11/hdmi-levels.c` | 启动时读取屏幕信息、监听显示器事件、控制 HDMI 校色 | 运行 `./scripts/install-randr.sh`，重新登录加载常驻监听器 |
 | `x11/scale_policy.py`、`x11/scale_registry.py`、`x11/app-scale.py`、`scripts/install-app-scale.py` | 选择窗口缩放方式，维护用户命令和桌面入口 | 运行安装脚本，完全退出相应应用后再启动 |
 | `x11/portal-scale.c`、`x11/portal-scale.conf` | 为 GTK Portal 的文件选择、打开方式、打印设置等对话框选择屏幕比例 | 编译、部署后，关闭已有选择框再重载 GTK Portal |
 | `suckless/dwm/` | 布局和按键在 `config.def.h`，窗口状态在 `motion.h`，总览在 `overview.h`，顶栏协议在 `panel.h` | 运行 `scripts/install-suckless.sh` 后重新登录 |
@@ -26,10 +27,11 @@
 
 ## 4K 外屏和 1080p 内屏
 
-- 这台 R7000 与 VX2479-4K-HD 通过 HDMI 连接时，已确认稳定的模式为 **3840×2160、59.94Hz**。驱动首选的 60.00Hz 在这组设备上出现过黑屏。`x11/setup-monitors.sh` 调用 `x11/monitors.py`，从当次 RandR 结果查找 4K 59.94Hz 的模式 ID，应用后核对输出和坐标。不要把当前 ID 写死，也不要在这台机器的 HDMI-0 上使用 `--auto`。连续三次无法取得安全布局时优先保留可用内屏。`x11/display-events.py` 随 X11 运行，在物理插拔时更新布局、顶栏、静态壁纸和锁屏缓存。拔掉外屏后内屏回到原点。模式列表晚到时可由同一接口的后续 RandR 事件恢复，异常见 `~/.cache/debian-desktop/displays.log`。
+- 这台 R7000 与 VX2479-4K-HD 通过 HDMI 连接时，已确认稳定的模式为 **3840×2160、59.94Hz**。驱动首选的 60.00Hz 在这组设备上出现过黑屏。`x11/setup-monitors.sh` 调用 `x11/monitors.py`，从当次 RandR 结果查找 4K 59.94Hz 的模式 ID，应用后核对输出和坐标。不要把当前 ID 写死，也不要在这台机器的 HDMI-0 上使用 `--auto`。连续三次无法取得安全布局时优先保留可用内屏。
+- `x11/display-events.py` 在登录时记录当前布局，随后由 `desktop-randr --watch` 接管同一个进程和会话锁。它直接订阅 XCB RandR 输出事件，空闲时阻塞等待。最后一次通知后等待 450 毫秒，再启动一次 Python 处理器，按实际变化更新布局、顶栏、静态壁纸和锁屏缓存。拔掉外屏后内屏回到原点。模式列表晚到时可由同一接口的后续 RandR 事件恢复，异常见 `~/.cache/debian-desktop/displays.log`。
 - `xrandr --current` 中星号标识实际刷新率。右侧 4K 和左侧 1080p 在顶部对齐，合计画布为 5760×2160。主屏保留原生像素，不做全屏插值。
-- 登录或显示器重连后，`polybar/launch.sh` 调用 `x11/hdmi_levels.py`。仅当 HDMI-0 是独占输出的 VX2479-4K-HD、使用 4K 59.94 Hz 且 NVIDIA 实际输出 YCbCr 4:2:0 有限范围时，才加载已验证的高亮曲线。它让浅色底纹与纯白分开，不改显示模式或硬件背光。其他自定义校色保持原样。
-- 这台外屏的顶栏 100% 对应校正后的最高亮度，`xrandr` 读到约 0.93。滚轮每次调节 5 个百分点，保留中性灰。直接用 `xrandr --brightness` 会覆盖曲线，曾导致外屏发绿。在仓库根目录执行 `/usr/bin/python3 -B x11/hdmi_levels.py reset` 可临时还原，执行 `/usr/bin/python3 -B x11/hdmi_levels.py apply` 可重新启用。重新启动顶栏也会按输出条件自动检查。
+- 登录或显示器重连后，`polybar/launch.sh` 调用 `hdmi-levels apply`。仅当 HDMI-0 是独占输出的 VX2479-4K-HD、使用 4K 59.94 Hz 且 NVIDIA 实际输出 YCbCr 4:2:0 有限范围时，才加载已验证的高亮曲线。它让浅色底纹与纯白分开，不改显示模式或硬件背光。通过 NV-CONTROL 按 RandR 输出 ID 核对实际信号。EDID 校验失败、信号未知、输出共用 CRTC 或已有自定义曲线时保留原值。只有确认切换到 RGB 时才自动还原本程序应用的曲线。
+- 这台外屏的顶栏 100% 对应校正后的最高亮度，`xrandr` 读到约 0.93。滚轮每次调节 5 个百分点，保留中性灰。直接用 `xrandr --brightness` 会覆盖曲线，曾导致外屏发绿。在仓库根目录执行 `/usr/bin/python3 -B x11/hdmi_levels.py reset` 可临时还原，执行 `/usr/bin/python3 -B x11/hdmi_levels.py apply` 可重新启用。通过 `polybar/launch.sh` 启动时也会按输出条件自动检查。手动修改后可单击亮度图标刷新读数。
 - 内屏与 4K 屏的终端字号分别是 16px 和 32px，正常平铺蓝框分别为 3px 和 5px，间距为 5px 和 8px，顶栏总高为 40px 和 60px。st 读取 dwm 的工作区域，跨屏时保留用户的相对缩放。dmenu 跟随启动屏幕，宽度分别为 680px 和 1360px。锁屏使用仓库补丁 `lockscreen/per-monitor.patch` 分屏绘制日期、时间和指示环，安装脚本在临时目录内应用补丁，不修改认证逻辑。
 
 ### 缩放规则与自动登记
@@ -47,7 +49,7 @@ cd ~/workspace/personal/debian-desktop
 
 | 位置 | 职责 |
 | --- | --- |
-| `x11/scale_policy.py` | 每次启动读取一次显示器列表。用物理像素判断长边至少 3840 且短边至少 2160 的完整输出，横竖屏均按 2 倍。其余按 1 倍。Qt 按输出名关联比例。顶栏和锁屏装饰保留高分屏 1.5 倍的设计。 |
+| `x11/scale_policy.py` | 按需通过 `desktop-randr --scale` 查询指针所在屏幕。Qt 和诊断命令用 `--outputs` 读取所有屏幕。原生查询不可用时回退到 GDK。用物理像素判断长边至少 3840 且短边至少 2160 的完整输出，横竖屏均按 2 倍。其余按 1 倍。Qt 按输出名关联比例。顶栏和锁屏装饰保留高分屏 1.5 倍的设计。使用动态监视器模块的 Chromium 入口跳过启动倍率查询。 |
 | `picom/vendor/lumen/include/picom/dwm-motion.h` | 原生窗口收到的是扣除顶栏后的工作区。沿用 dwm 的尺寸容差，处理 3840×2100 等工作区。不得把整个 X11 桌面画布当成单块显示器。 |
 | `x11/scale_registry.py` | 固定规则、特殊程序及自动识别。显式规则优先。例如 Flameshot 按物理像素截图，pavucontrol 使用单独的 GTK4 模块。 |
 | `x11/app-scale.py` | 按适配器处理本次进程的参数和环境。清理来自父程序的自动值，保留用户显式指定的比例。 |
@@ -117,7 +119,8 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 - `Alt + F` 开启整屏浮动布局后，对应顶栏显示琥珀色叠窗图标。按 `Alt + T` 回到平铺。单个浮窗不触发图标。dwm 在布局或显示器变化时更新根窗口属性 `_DWM_LUMEN_FLOAT_BARS`，主屏组件通过现有 XCB 事件循环通知对应的 Polybar。升级时同时安装 dwm 和 `libdetails.so`，用 `./tests/desktop/run.sh transfer` 验证。
 - dwm 会话的输入法状态由 Polybar 显示，左键点击「中 / EN」切换输入法，右键打开 Fcitx5 设置。没有输入上下文时显示键盘图标。用户版 Classic UI 通过 `fcitx5/polybar-tray.patch` 仅在启动脚本指定时停用自己的 XEmbed 托盘图标。Flameshot 和其他应用仍由原生托盘显示。回退到系统版输入法时，原生输入法图标可能重新出现。
 - 两屏分别订阅默认音频输出的音量事件。启动时声音服务暂不可用，会改用每 5 秒读取一次的后备模块，下次启动顶栏时重试原生模块。滚轮每次改变 5%，右键静音，左键打开音量控制。
-- 主屏组件通过 Fcitx5 的 D-Bus 接口每秒异步查询一次状态，只在变化时刷新同一 X 会话的两条顶栏。亮度状态每屏独立读取，使用 `xrandr --current --verbose`，避免重新探测显示器。
+- 主屏组件通过 Fcitx5 的 D-Bus 接口每秒异步查询一次状态，只在变化时刷新同一 X 会话的两条顶栏。
+- 每屏亮度采用 Polybar IPC。启动和显示器重连时各读取一次，滚轮只更新当前屏，左键重新读取。其他软件直接写入 Gamma 后可用左键刷新。空闲时不轮询。
 - 聚焦的工作区显示应用图标和短名，如 FlClash、CLion、IDEA、Code、Term。其他已占用的工作区只显示图标。每屏保留当前空工作区的编号，其余空工作区不占点击区域。主屏悬停 230 毫秒可预览，点击预览或图标可切换工作区。
 - dwm 按窗口的 `WM_CLASS` 查找 `suckless/dwm/config.def.h` 中的 `app_labels`，首次读取后按窗口缓存。应用修改或删除 `WM_CLASS` 时重新获取标签。更换网页或文件标题不会触发标签查询。添加映射时，`polybar/config.ini` 的 `icon-N` 左侧要与标签完全一致，包括空格。右侧用第 5 个字体 Symbols Nerd Font Mono 统一图标宽度。运行 `tests/dwm_dynamic_desktop_names_source_test.sh` 和 `tests/desktop/run.sh apps` 验证。
 - 日历、通知中心、音乐和预览卡片在内屏和主屏分别留出 7px、10px。通知中心的正文最多显示两行。Dunst 跟随键盘焦点，按每块屏幕的实际 DPI 缩放字号、图标、卡片和顶栏偏移。当前内屏和 4K 屏的弹窗宽度分别约为 474px 和 636px。
@@ -127,10 +130,13 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 
 以日常用户在仓库根目录执行。只改某个组件时可以单独运行对应的安装脚本。
 
+`scripts/install-randr.sh` 使用 `libxcb-randr0-dev`、`libxrandr-dev`、`libxnvctrl-dev`、`libxext-dev` 和 X11 开发头文件，依赖由 `scripts/prepare-desktop.sh` 管理。它将 `desktop-randr` 和 `hdmi-levels` 安装到 `~/.local/lib/debian-desktop/`。修改缩放阈值后同时重新编译 RandR 工具和应用缩放模块。
+
 ```sh
 ./scripts/install-suckless.sh
 ./scripts/install-picom.sh
 ./scripts/install-polybar.sh
+./scripts/install-randr.sh
 ./scripts/install-portal-scale.sh
 ./scripts/install-app-scale-modules.sh
 ./scripts/install-fcitx5-scale.sh
@@ -150,11 +156,13 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 - 可在本机安装好新版后运行隔离测试。需要可用的 `xvfb-run`、`Xvfb`、`xauth`、`dbus-run-session`、Mesa 软件渲染和 XTest。测试在私有显示器、主目录与消息总线上启动实际程序，音频使用模拟输入。锁屏测试不会提交密码或触发真实挂起。
 
 ```sh
-for test in scale_policy scale_registry scale_discovery browser_entries
+./tests/randr_test.sh
+./tests/display_events_test.sh
+for test in scale_policy scale_registry scale_discovery browser_entries hdmi_levels
 do
     /usr/bin/python3 -B "tests/${test}_test.py" || break
 done
-for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi transfer apps portal lock-hidpi quit
+for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi transfer brightness apps portal lock-hidpi quit
 do
     ./tests/desktop/run.sh "$mode" || break
 done

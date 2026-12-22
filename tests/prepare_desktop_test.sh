@@ -84,6 +84,9 @@ for package_name in \
     util-linux \
     systemd \
     libxext-dev \
+    libxrandr-dev \
+    libxnvctrl-dev \
+    libxcb-randr0-dev \
     i3lock \
     xss-lock \
     nsxiv \

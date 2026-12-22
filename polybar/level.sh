@@ -12,10 +12,19 @@ esac
 control="$base/$kind.sh"
 case "$action" in
     get) exec "$control" get ;;
-    up|down|toggle) "$control" "$action" ;;
+    up|down) ;;
+    toggle) [ "$kind" = audio ] || exit 2 ;;
     *) exit 2 ;;
 esac
-status=$("$control" get) || exit 0
+# Native HDMI adjustments return the verified level. Other providers need a readback.
+if [ "$kind" = brightness ]; then
+    status=$("$control" "$action") || exec "$control" get
+    [ -n "$status" ] || status=$("$control" get) || exit 0
+    printf '%s\n' "$status"
+else
+    "$control" "$action"
+    status=$("$control" get) || exit 0
+fi
 case "$status" in
     *muted*) label=静音; value=0 ;;
     *%) value=${status##* }; value=${value%\%} ;;

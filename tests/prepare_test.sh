@@ -33,6 +33,7 @@ for stage_name in \
     install-suckless.sh \
     install-picom.sh \
     install-polybar.sh \
+    install-randr.sh \
     install-portal-scale.sh \
     install-app-scale-modules.sh \
     install-fcitx5-scale.sh \
@@ -57,6 +58,7 @@ prepare-mise.sh
 install-suckless.sh
 install-picom.sh
 install-polybar.sh
+install-randr.sh
 install-portal-scale.sh
 install-app-scale-modules.sh
 install-fcitx5-scale.sh
@@ -83,6 +85,7 @@ prepare-mise.sh
 install-suckless.sh
 install-picom.sh
 install-polybar.sh
+install-randr.sh
 install-portal-scale.sh
 install-app-scale-modules.sh
 install-fcitx5-scale.sh
