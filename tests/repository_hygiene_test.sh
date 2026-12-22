@@ -18,6 +18,7 @@ done
 
 [[ -f "$repo_dir/wallpapers/wallhaven-o5zmwm_1920x1080.png" ]]
 
+command -v rg >/dev/null || { echo "missing command: rg" >&2; exit 1; }
 if rg -n \
     'prepare-suckless|dark-fluid-ultrawide|wallhaven-gw2gyq|wallhaven-j3qq15|wallhaven-xedleo' \
     "$repo_dir" \
@@ -27,6 +28,9 @@ if rg -n \
 then
     echo "maintained files reference removed content" >&2
     exit 1
+else
+    # Only status 1 means no matches. A failed search must fail the test.
+    test "$?" -eq 1
 fi
 
 printf '%s\n' "repository hygiene tests passed"

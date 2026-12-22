@@ -1,0 +1,64 @@
+# Debian Desktop
+
+基于 Debian 13、X11 和 dwm 的个人桌面。仓库包含窗口管理器、终端、应用启动器、Lumen 合成器、Polybar 组件和混合 DPI 支持。
+
+[桌面维护](docs/desktop.md) · [快捷键](KEYBINDINGS.md) · [验证流程](.github/workflows/verify.yml)
+
+## 开发和验证
+
+已有构建依赖时，在仓库根目录以普通用户执行 `make verify`。这会测试工作区里的代码，包含还没提交的修改。当前登录的桌面、个人设置和已安装的程序保持原样。
+
+| 命令 | 作用 |
+| --- | --- |
+| `make help` | 查看日常开发命令 |
+| `make test` | 运行脚本、原生组件、设备模拟及策略测试，包含 C 编译和独立 Xvfb 检查 |
+| `make build` | 在临时 HOME 中调用现有构建脚本，全部成功后更新 `.build/prefix/` 和清单 |
+| `make test-desktop` | 核对源码和构建产物，启动隔离桌面并执行关键场景 |
+| `make verify` | 依次执行测试、构建和桌面验证，任何必测阶段失败都会返回非零状态 |
+
+在一个干净的 Debian 13 环境中，可以先安装开发依赖。这个清单不包含内核和 NVIDIA 驱动。只跑第一组测试时可把 `--ci-packages` 换成 `--test-packages`。
+
+```bash
+sudo apt-get update
+packages=$(bash scripts/prepare-desktop.sh --ci-packages)
+sudo apt-get install --no-install-recommends $packages
+make verify
+```
+
+首次构建需要访问固定版本的 i3lock-color、Fcitx5、xwinwrap 和符号字体。离线构建可在未纳入 Git 的 `.build/local.mk` 中用 `export` 设置本机路径。`I3LOCK_COLOR_SOURCE_ROOT` 指向含固定提交源码仓库的父目录，`FCITX5_TARBALL`、`XWINWRAP_SOURCE` 和 `SYMBOLS_FONT_FILE` 分别指向源码包、C 文件和字体文件。上游版本及校验值由各安装脚本核对。
+
+## 复现一个问题
+
+例如验证窗口从内屏移回 4K 外屏后能否铺满工作区。
+
+```bash
+make build
+make test-desktop DESKTOP_TESTS="transfer chrome"
+```
+
+- `transfer` 覆盖双屏布局、普通浮窗、铺满工作区的窗口以及 FlClash 入口。`chrome` 使用独立的临时资料目录和空白页，未安装 Google Chrome 时显示 `SKIP`。
+- 默认还会检查亮度事件、应用缩放、顶栏与通知、GTK 文件选择器和退出确认。需要其他场景时参见[隔离测试](docs/desktop.md#隔离测试)。
+- `.build/manifest.json` 记录 Git 提交、工作区变化、源码摘要、组件版本和产物校验值。源码变更、文件缺失或内容被替换都会阻止测试。可运行 `make build` 重新构建。
+- `.build/reports/` 保存每项日志和 `unit.json`、`desktop.json`。缺少必测依赖时检查会失败。GitHub Actions 在推送到 `main` 和提交合并请求时运行相同的检查。
+
+Xvfb 使用软件渲染和模拟设备。真实的 HDMI 链路、驱动色彩输出、休眠唤醒和密码验证需在目标设备上单独验收。
+
+## 首次安装到实际机器
+
+实机启动脚本使用 `~/workspace/personal/debian-desktop`。首次安装前审阅 [prepare.sh](prepare.sh) 和 [桌面依赖](scripts/prepare-desktop.sh)，确认内核、显卡驱动和用户环境适合这台设备。完整安装会修改系统软件包、用户链接和登录 Shell。
+
+```bash
+mkdir -p ~/workspace/personal
+git clone https://github.com/offsetflow/debian-desktop.git ~/workspace/personal/debian-desktop
+cd ~/workspace/personal/debian-desktop
+./prepare.sh
+./scripts/check.sh --desktop
+```
+
+从 TTY 运行 `startx` 或 `dwm-right` 启动桌面，外屏放在左侧时使用 `dwm-left`。
+
+## 更新与恢复
+
+日常开发先用 `make verify`。准备启用改动时，按[组件更新说明](docs/desktop.md#在已安装依赖的机器上更新)选择对应安装脚本。它们会重新编译到用户目录。更新 dwm 后，下次正常登录加载新版本。
+
+构建失败时保留最近一次成功构建的目录。实机更新后如需恢复，先保存本地修改，再从已验证的提交重新构建并安装受影响的组件。当前没有自动回滚或自动部署。个人关联、密钥和代理订阅留在仓库外。

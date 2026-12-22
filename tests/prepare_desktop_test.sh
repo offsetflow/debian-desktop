@@ -37,6 +37,21 @@ EOF
 
 chmod +x "$stub_dir/sudo" "$stub_dir/apt-get"
 
+# Listing CI dependencies must also work as an ordinary user with no sudo.
+for mode in --test-packages --ci-packages; do
+    PATH="$stub_dir:$PATH" COMMAND_LOG="$command_log" \
+        "$fixture_scripts/prepare-desktop.sh" "$mode" >"$tmp_dir/$mode"
+    test ! -s "$command_log"
+    grep -Fxq xvfb "$tmp_dir/$mode"
+    grep -Fxq libxnvctrl-dev "$tmp_dir/$mode"
+    if grep -Eq '^(linux-(image|headers)|nvidia-driver|nvidia-settings|network-manager)' "$tmp_dir/$mode"; then
+        echo 'CI must not install hardware drivers or network services' >&2
+        exit 1
+    fi
+done
+grep -Fxq polybar "$tmp_dir/--ci-packages"
+test -z "$(LC_ALL=C comm -23 "$tmp_dir/--test-packages" "$tmp_dir/--ci-packages")"
+
 PATH="$stub_dir:$PATH" COMMAND_LOG="$command_log" \
     "$fixture_scripts/prepare-desktop.sh"
 

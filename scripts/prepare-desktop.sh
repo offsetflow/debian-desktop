@@ -1,13 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for required_command in sudo apt-get; do
-    if ! command -v "$required_command" >/dev/null 2>&1; then
-        printf 'prepare-desktop: missing command: %s\n' "$required_command" >&2
-        exit 1
-    fi
-done
-
 # X11 会话运行依赖：提供 X Server、输入设备、startx、显示器配置和
 # 最小桌面环境中缺失的 D-Bus 会话启动工具。
 x11_runtime=(
@@ -185,6 +178,44 @@ picom_headers=(
     libfontconfig1-dev
     libfreetype-dev
 )
+
+# CI 使用与实机相同的编译依赖。只列包名，不启动服务或部署用户配置。
+case "${1:-}" in
+    --test-packages|--ci-packages)
+        # 脚本测试、原生校色、XTEST 与隔离的 RandR 输出测试。
+        packages=(
+            build-essential ca-certificates git curl pkg-config jq ripgrep lua5.4
+            python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 neovim zsh
+            dbus-x11 cava xvfb xauth libxtst6 x11-xserver-utils x11-utils
+            # 文件关联与锁屏预览测试，包含 SVG 解码器和 ffprobe。
+            xdg-utils ffmpeg librsvg2-2
+            libx11-dev libxrandr-dev libxext-dev libxnvctrl-dev libxcb-randr0-dev
+            # 自动识别测试需要真实的 GTK4、Qt5、Qt6 ELF 依赖。
+            libgtk-4-1 libqt5gui5t64 libqt6gui6 procps file util-linux dbus-daemon
+        )
+        if [[ $1 == --ci-packages ]]; then
+            # 无 GPU 的双屏会话，使用软件渲染、真实顶栏和临时桌面。
+            packages+=(
+                "${build_tools[@]}" "${fonts[@]}" "${suckless_headers[@]}"
+                "${fcitx_headers[@]}" "${picom_headers[@]}" "${i3lock_color_headers[@]}"
+                libgl1-mesa-dri libglx-mesa0 polybar dunst pamixer fcitx5-modules
+                xdg-desktop-portal-gtk adwaita-icon-theme
+                # dunstctl rules 通过 busctl 检查通知配置。
+                systemd libnotify-bin
+            )
+        fi
+        printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u
+        exit 0 ;;
+    '') ;;
+    *) echo 'usage: prepare-desktop.sh [--test-packages|--ci-packages]' >&2; exit 2 ;;
+esac
+
+for required_command in sudo apt-get; do
+    if ! command -v "$required_command" >/dev/null 2>&1; then
+        printf 'prepare-desktop: missing command: %s\n' "$required_command" >&2
+        exit 1
+    fi
+done
 
 printf '%s\n' "==> 更新 Debian 软件包索引"
 sudo apt-get update

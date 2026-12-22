@@ -1,0 +1,70 @@
+name: Desktop verification
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: debian:trixie-slim
+      options: --shm-size=1g
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Git for sparse checkout
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/wallpapers/*.png
+            !/wallpapers/*.jpg
+            /wallpapers/wallhaven-o5zmwm_1920x1080.png
+      - name: Prepare an unprivileged test account
+        run: |
+          useradd --create-home --shell /bin/bash desktop
+          chown -R desktop:desktop "$GITHUB_WORKSPACE"
+          packages=$(bash scripts/prepare-desktop.sh --test-packages)
+          apt-get install -y --no-install-recommends $packages
+      - name: Unit and configuration checks
+        run: runuser -u desktop -- make test
+      - name: Install build and Xvfb dependencies
+        run: |
+          packages=$(bash scripts/prepare-desktop.sh --ci-packages)
+          apt-get install -y --no-install-recommends $packages
+      - name: Build current checkout
+        run: runuser -u desktop -- make build
+      - name: Exercise the built desktop
+        run: runuser -u desktop -- make test-desktop
+      - name: Test summary
+        if: always()
+        run: |
+          for report in .build/reports/*.json; do
+            [ -f "$report" ] || continue
+            python3 - "$report" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          from collections import Counter
+          import json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          rows = json.loads(path.read_text())
+          counts = Counter(row['status'] for row in rows)
+          print(f"### {path.stem}")
+          print(' · '.join(f"{key} {counts[key]}" for key in ('PASS','FAIL','SKIP')))
+          for row in rows:
+              if row['status'] != 'PASS':
+                  print(f"- {row['status']} {row['name']}")
+          PY
+          done

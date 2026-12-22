@@ -11,9 +11,14 @@ fi
 
 temporary=$(mktemp)
 trap 'rm -f "$temporary"' EXIT
-curl --fail --location --retry 3 \
-    https://github.com/ryanoasis/nerd-fonts/raw/refs/tags/v3.4.0/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf \
-    --output "$temporary"
+if [[ -n ${SYMBOLS_FONT_FILE:-} ]]; then
+    cp -- "$SYMBOLS_FONT_FILE" "$temporary"
+else
+    curl --fail --location --retry 3 --proto '=https' \
+        https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf \
+        --output "$temporary"
+fi
+printf '%s  %s\n' f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60 "$temporary" | sha256sum -c -
 fc-scan "$temporary" >/dev/null
 install -Dm644 "$temporary" "$font_file"
 fc-cache -f "$font_dir"

@@ -27,3 +27,6 @@
 /picom/build/
 __pycache__/
 *.py[cod]
+
+# 隔离构建、来源清单和测试报告
+/.build/

@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Run the installed dwm/Lumen pair in a disposable X11 session with a private HOME and D-Bus.
+# Run only verified build artifacts in a private X11 session, HOME and D-Bus.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness) size=5760x2160 ;;
+    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|chrome) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
     details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then
     export LAB_DISPLAY=1
+    if [[ $mode == chrome && ! -x /usr/bin/google-chrome ]]; then
+        echo 'SKIP chrome  未安装 Google Chrome'
+        exit 77
+    fi
     exec xvfb-run -a -s "-screen 0 ${size}x24 -nolisten tcp -noreset" \
         dbus-run-session -- bash tests/desktop/run.sh "$mode" isolated
 fi
@@ -42,23 +46,9 @@ trap cleanup EXIT
 src="$PWD"
 export FIXTURE_REPO="$tmp/workspace/personal/debian-desktop"
 r="$FIXTURE_REPO"
-mkdir -p "$r"/{wallpapers,picom,x11} "$tmp"/{.local/bin,.local/lib/debian-desktop,.runtime,.cache,.config}
-cp -p "$HOME"/.local/bin/{dwm,lumen-dwm-compositor,st,dmenu,dmenu_run,dmenu_path,stest} "$tmp/.local/bin/"
-cp -p "$HOME"/.local/lib/debian-desktop/{libdetails.so,desktop-randr,hdmi-levels} "$tmp/.local/lib/debian-desktop/"
-# Match the installed symbol font while keeping the test's HOME private.
-symbols="$HOME/.local/share/fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf"
-if [[ -f $symbols ]]; then
-    mkdir -p "$tmp/.local/share/fonts"
-    ln -s "$symbols" "$tmp/.local/share/fonts/"
-fi
-ln -s "$HOME/.local/bin/i3lock-color" "$tmp/.local/bin/i3lock-color"
-if [[ $mode == portal ]]; then
-    cp -p "$HOME/.local/lib/debian-desktop/libportal-scale.so" "$tmp/.local/lib/debian-desktop/"
-fi
-if [[ $mode == apps ]]; then
-    cp -p "$HOME"/.local/lib/debian-desktop/lib{chromium,gtk-window}-scale.so "$tmp/.local/lib/debian-desktop/"
-    cp -a "$HOME/.local/lib/debian-desktop/pavucontrol" "$tmp/.local/lib/debian-desktop/"
-fi
+mkdir -p "$r"/{wallpapers,picom,x11} "$tmp"/{.runtime,.cache,.config}
+# Verification and copying share the build lock. Never read the installed desktop.
+/usr/bin/python3 -B scripts/build.py stage "$tmp/.local"
 cp -a polybar dunst lockscreen cava "$r/"
 cp -p x11/{xinitrc,confirm-quit.sh} "$r/x11/"
 cp -p x11/{display-events,monitors,scale_policy}.py "$r/x11/"

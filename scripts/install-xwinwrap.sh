@@ -4,9 +4,12 @@ set -euo pipefail
 revision=391519d3bb53e981218de41a37d1f0f95aef3d17
 source_dir="${XDG_CACHE_HOME:-$HOME/.cache}/debian-desktop/xwinwrap-$revision"
 mkdir -p "$source_dir"
-curl --fail --location --retry 3 \
-    "https://raw.githubusercontent.com/mmhobi7/xwinwrap/$revision/xwinwrap.c" \
-    -o "$source_dir/xwinwrap.c"
-printf '%s  %s\n' 00b7ec706bad901a3d224653575d8d05e878e3b4535844a624f73ceff29e04e8 "$source_dir/xwinwrap.c" | sha256sum -c -
-cc -O2 -Wall "$source_dir/xwinwrap.c" -o "$source_dir/xwinwrap" -lX11 -lXext -lXrender
+source_file=${XWINWRAP_SOURCE:-"$source_dir/xwinwrap.c"}
+if [[ -z ${XWINWRAP_SOURCE:-} ]]; then
+    curl --fail --location --retry 3 --proto '=https' \
+        "https://raw.githubusercontent.com/mmhobi7/xwinwrap/$revision/xwinwrap.c" \
+        -o "$source_file"
+fi
+printf '%s  %s\n' 00b7ec706bad901a3d224653575d8d05e878e3b4535844a624f73ceff29e04e8 "$source_file" | sha256sum -c -
+cc -O2 -Wall "$source_file" -o "$source_dir/xwinwrap" -lX11 -lXext -lXrender
 install -Dm755 "$source_dir/xwinwrap" "$HOME/.local/bin/xwinwrap"

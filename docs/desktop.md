@@ -2,7 +2,9 @@
 
 桌面配置和源码集中在 `~/workspace/personal/debian-desktop`。从 TTY 执行 `startx` 或 `dwm-right` 时外接主屏位于右侧，`dwm-left` 将它放在左侧。保存工作后再退出会话。按 `Alt + Shift + Q` 在当前屏幕打开确认菜单。直接回车、Esc 或 15 秒不操作都会取消。按 ↓ 选中「退出桌面」再回车才会关闭当前 X11 会话及应用。菜单无法启动时保留会话。
 
-退出按键由 `suckless/dwm/dwm.c` 和 `x11/confirm-quit.sh` 共同处理。更新 dwm 后，下次正常登录 X11 时生效。用 `./tests/desktop/run.sh quit` 在隔离的双屏会话中验证，避免在工作桌面上测试退出。
+退出按键由 `suckless/dwm/dwm.c` 和 `x11/confirm-quit.sh` 共同处理。更新 dwm 后，下次正常登录 X11 时生效。先执行 `make build`，再用 `make test-desktop DESKTOP_TESTS=quit` 在隔离的双屏会话中验证，避免在工作桌面上测试退出。
+
+本页的 `tests/desktop/run.sh` 场景都要求先在当前工作区运行 `make build`。从零准备开发环境见[根目录说明](../README.md)。
 
 ## 目录和入口
 
@@ -128,7 +130,7 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 
 ## 在已安装依赖的机器上更新
 
-以日常用户在仓库根目录执行。只改某个组件时可以单独运行对应的安装脚本。
+先运行 `make verify`。下面的命令会更新实际用户目录，按改动范围选择要启用的组件。
 
 `scripts/install-randr.sh` 使用 `libxcb-randr0-dev`、`libxrandr-dev`、`libxnvctrl-dev`、`libxext-dev` 和 X11 开发头文件，依赖由 `scripts/prepare-desktop.sh` 管理。它将 `desktop-randr` 和 `hdmi-levels` 安装到 `~/.local/lib/debian-desktop/`。修改缩放阈值后同时重新编译 RandR 工具和应用缩放模块。
 
@@ -153,18 +155,22 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 - `Alt + Shift + L` 手动锁屏和 `xss-lock` 挂起保护共用 `~/.local/bin/lock-screen`。登录时异步预热背景。挂起时只读缓存，缓存不可用则采用深蓝底。密码验证由 i3lock-color 和系统 PAM 完成。
 - `lock-screen --preview "$HOME/.cache/lock-preview.png"` 只输出拼接后的双屏背景。时钟、日期和输入反馈由锁屏程序实时绘制。
 - 查看 `~/.cache/picom/picom.log`、`~/.cache/polybar/<显示器名>.log` 和 `~/.cache/polybar/details.log`。设置了 XDG 缓存目录时按该路径查找。
-- 可在本机安装好新版后运行隔离测试。需要可用的 `xvfb-run`、`Xvfb`、`xauth`、`dbus-run-session`、Mesa 软件渲染和 XTest。测试在私有显示器、主目录与消息总线上启动实际程序，音频使用模拟输入。锁屏测试不会提交密码或触发真实挂起。
 
-```sh
-./tests/randr_test.sh
-./tests/display_events_test.sh
-for test in scale_policy scale_registry scale_discovery browser_entries hdmi_levels
-do
-    /usr/bin/python3 -B "tests/${test}_test.py" || break
-done
-for mode in details dual grid stress glow opening meter panels cava lock lock-dual sleep fallback hidpi transfer brightness apps portal lock-hidpi quit
-do
-    ./tests/desktop/run.sh "$mode" || break
-done
-dbus-run-session -- /usr/bin/python3 -B tests/desktop/spectrum.py
+## 隔离测试
+
+`make verify` 自动执行常规检查和关键桌面场景。直接运行桌面场景时，构建器会先比较当前源码摘要和 `.build/manifest.json`，逐个校验可执行文件、动态库、链接和字体，再把同一份构建复制到私有测试目录。即使已安装的 dwm 可以使用，缺少构建产物也会失败。
+
+```bash
+make verify
+make test-desktop DESKTOP_TESTS="transfer brightness apps hidpi panels portal quit chrome"
+make test-desktop DESKTOP_TESTS="details dual grid stress glow opening meter cava"
+make test-desktop DESKTOP_TESTS="lock lock-dual lock-hidpi sleep fallback"
+```
+
+每个桌面场景都会新建 Xvfb、临时 HOME 和 D-Bus 会话，使用 Mesa 软件渲染和 XTest。禁用真实显示器配置、亮度写入、用户服务控制和输入法启动。锁屏测试不会输入密码或触发真实挂起。Chrome 仅使用临时资料目录，未安装时跳过。
+
+故障日志位于 `.build/reports/`。要保留某个场景的截图和诊断日志，可在构建成功后单独执行以下命令。
+
+```bash
+LAB_OUTPUT="$PWD/.build/frames/transfer" ./tests/desktop/run.sh transfer
 ```

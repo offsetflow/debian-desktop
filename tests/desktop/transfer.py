@@ -116,6 +116,9 @@ mod('t')
 send(b, right, left, 1)
 mod('t')
 focus(left)
+# Polybar redraws asynchronously. Start the individual-float check only
+# after both bars have rendered the switch back to tiled layout.
+until(lambda: not marker(right) and not marker(left), 5)
 mod('Shift_L', 'f')
 expect(b, left, 4)
 send(b, left, right, 4)
