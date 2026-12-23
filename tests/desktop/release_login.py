@@ -1,0 +1,68 @@
+"""Run the normal login entry from a private HOME using an unmodified release."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from input import mod, prop, root, until, windows
+
+home = Path.home()
+assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 1280
+assert os.environ['LAB_DETAILS'] == 'release' and not (home/'.xinitrc').exists()
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
+import build
+import release
+
+# Only emulate the laptop connector. All executable files in the stored
+# version stay byte-for-byte identical to the build, including xinitrc.
+commands = home/'.local/bin'
+original = commands/'dwm'
+original.write_text('#!/bin/sh\nexit 99\n')
+original.chmod(0o755)
+randr = commands/'xrandr'
+randr.write_text("""#!/bin/sh
+case "$*" in
+    '--query --verbose'|'--current --verbose')
+        echo 'eDP-1 connected primary 1280x800+0+0 (0x21) normal' ;;
+    *) exit 1 ;;
+esac
+""")
+randr.chmod(0o755)
+entry = home/'.xinitrc'
+entry.symlink_to(build.ROOT/'x11/xinitrc')
+with build.locked():
+    prefix = build.verified_prefix()
+    version = release.publish(prefix, json.loads(build.MANIFEST.read_text()), release.CHECKOUT)
+pinned = release.verified(version)
+(home/'.config/dunst').symlink_to(pinned/build.DESKTOP/'dunst')
+with (home/'init.log').open('w') as log:
+    wm = subprocess.Popen([entry, 'right'], stdout=log, stderr=subprocess.STDOUT)
+try:
+    def started():
+        assert wm.poll() is None, (home/'init.log').read_text()
+        return (Path(f'/proc/{wm.pid}/exe').resolve() == pinned/'bin/dwm'
+                and any('CARDINAL) = ' in prop(w[0], '_DWM_LUMEN_DETAILS')
+                        for w in windows() if w[1].startswith('polybar-main_')))
+
+    until(started, 12)
+    portal = Path(os.environ['XDG_RUNTIME_DIR'])/'debian-desktop-portal.env'
+    expected = f'GTK3_MODULES={pinned}/lib/debian-desktop/libportal-scale.so\n'
+    assert portal.read_text() == expected
+    # Switch back while the old session is running. Newly launched clients
+    # in that same session must continue to use the original physical prefix.
+    release.rollback(None)
+    assert release.selected() == release.CHECKOUT
+    mod('Shift_L', 'Return')
+    until(lambda: windows('st'), 5)
+    pid = int(prop(windows('st')[0][0], '_NET_WM_PID').split()[-1])
+    assert Path(f'/proc/{pid}/exe').resolve() == pinned/'bin/st'
+    assert started()
+    assert portal.read_text() == expected
+    release.rollback(version)
+    assert release.verified(version) == pinned
+    print('PASS: login via ~/.xinitrc, rollback, running session pin and reactivation')
+finally:
+    if wm.poll() is None:
+        wm.terminate()
+        wm.wait(timeout=5)

@@ -185,6 +185,10 @@ assert_env 'all_proxy=socks5://127.0.0.1:7890'
 assert_env 'ALL_PROXY=socks5://127.0.0.1:7890'
 assert_env 'no_proxy=127.0.0.1,localhost,::1'
 assert_env 'NO_PROXY=127.0.0.1,localhost,::1'
+assert_env "DEBIAN_DESKTOP_ROOT=$test_repo"
+assert_env "DEBIAN_DESKTOP_PREFIX=$test_home/.local"
+grep -Fxq "GTK3_MODULES=$test_home/.local/lib/debian-desktop/libportal-scale.so" \
+    "$XDG_RUNTIME_DIR/debian-desktop-portal.env"
 
 env \
     -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY \

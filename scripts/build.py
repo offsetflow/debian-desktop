@@ -23,6 +23,17 @@ MODULES = ('libdetails.so', 'libchromium-scale.so', 'libgtk-window-scale.so',
            'libportal-scale.so', 'pavucontrol/libpavucontrol-scale.so')
 LIB = Path('lib/debian-desktop')
 FONT = Path('share/fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf')
+DESKTOP = Path('share/debian-desktop')
+LOGIN = DESKTOP/'x11/xinitrc'
+# Only tracked session files belong in a release. Personal launchers, caches,
+# the application index and the wallpaper collection stay outside the prefix.
+RUNTIME = ('x11/xinitrc', 'x11/*.sh', 'x11/*.py', 'x11/*.vmoptions',
+           'picom/launch.sh', 'picom/picom.conf', 'dunst/launch.sh', 'dunst/dunstrc',
+           'polybar/*.sh', 'polybar/*.py', 'polybar/config.ini', 'polybar/fonts/meter.conf',
+           'polybar/fonts/meter-fonts/*.ttf', 'fcitx5/launch.sh', 'cava/config', 'cava/start',
+           'lockscreen/lock.sh', 'lockscreen/background.py', 'wallpapers/set-wallpaper.sh',
+           'wallpapers/select-wallpaper.sh', 'wallpapers/live-wallpaper.sh',
+           'wallpapers/wallhaven-o5zmwm_1920x1080.png')
 # Extra wallpapers are not consumed by the build or by Xvfb. Sparse and full
 # checkouts must identify the same sources.
 INPUTS = ('Makefile', 'prepare.sh', 'scripts', 'suckless', 'picom', 'x11', 'polybar',
@@ -49,7 +60,25 @@ def source():
     return digest.hexdigest()
 
 
-def inventory(prefix):
+def install_runtime(prefix):
+    for name in git('ls-files', '-z', '--', *RUNTIME).split(b'\0'):
+        if not name:
+            continue
+        rel = Path(os.fsdecode(name))
+        src = ROOT/rel
+        if src.resolve(strict=True) != src or not src.is_file():
+            raise ValueError(f'无效的会话文件 {rel}')
+        target = prefix/DESKTOP/rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(src, target)
+    for name, script in [('lock-screen', 'lockscreen/lock.sh'), ('cava-music', 'cava/start')]:
+        (prefix/'bin'/name).symlink_to(Path('..')/DESKTOP/script)
+    # Fontconfig scans this directory relative to the bar's own meter.conf.
+    fonts = prefix/DESKTOP/'polybar/fonts/meter-fonts'
+    (fonts/FONT.name).symlink_to(os.path.relpath(prefix/FONT, fonts))
+
+
+def file_records(prefix):
     records = {}
     if prefix.is_symlink() or not prefix.is_dir():
         raise ValueError(f'无效构建目录 {prefix}')
@@ -63,6 +92,13 @@ def inventory(prefix):
         elif path.is_file():
             records[name] = {'sha256': sha256(path.read_bytes()).hexdigest(),
                              'mode': path.stat().st_mode & 0o777}
+        elif not path.is_dir():
+            raise ValueError(f'不支持的构建产物 {name}')
+    return records
+
+
+def inventory(prefix):
+    records = file_records(prefix)
     for rel in [*(Path('bin')/name for name in TOOLS), LIB/'desktop-randr', LIB/'hdmi-levels']:
         if not (prefix/rel).is_file() or not os.access(prefix/rel, os.X_OK):
             raise ValueError(f'缺少可执行文件 {rel}')
@@ -70,6 +106,14 @@ def inventory(prefix):
         if not (prefix/rel).is_file() or not (prefix/rel).stat().st_size:
             raise ValueError(f'缺少构建产物 {rel}')
     return records
+
+
+def check_records(actual, expected, message):
+    if not isinstance(expected, dict):
+        raise ValueError(f'{message}，文件清单无效')
+    for name in sorted(set(actual) | set(expected)):
+        if actual.get(name) != expected.get(name):
+            raise ValueError(f'{message} {name}')
 
 
 def versions(prefix):
@@ -111,12 +155,14 @@ def build():
                'GIT_CEILING_DIRECTORIES': str(OUT)}
         for key in ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XAUTHORITY',
                     'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_RUNTIME_DIR', 'XDG_STATE_HOME',
+                    'DEBIAN_DESKTOP_ROOT', 'DEBIAN_DESKTOP_PREFIX',
                     'I3LOCK_COLOR_VERSION_FILE', 'MAKEFLAGS', 'MFLAGS', 'MAKELEVEL'):
             env.pop(key, None)
         for component in INSTALLERS:
             print(f'BUILD {component}', flush=True)
             subprocess.run([ROOT/'scripts'/f'install-{component}.sh'], cwd=ROOT, env=env, check=True)
         stage = home/'.local'
+        install_runtime(stage)
         metadata = dict(commit=commit, changes=changes, source_sha256=initial,
                         versions=versions(stage), artifacts=inventory(stage))
         if initial != source() or commit != git('rev-parse', 'HEAD').decode().strip():
@@ -137,20 +183,20 @@ def build():
             if previous.exists():
                 previous.rename(PREFIX)
             raise
-    print(f'PASS build  {commit[:10]}  source={initial[:12]}  {MANIFEST}')
+    print(f'PASS build  {commit[:10]}  source={initial[:12]}  {MANIFEST}', flush=True)
 
 
 def verified_prefix():
     if not MANIFEST.is_file():
         raise ValueError('未找到构建清单，请先运行 make build')
-    data = json.loads(MANIFEST.read_text())
+    manifest = MANIFEST.read_bytes()
+    expected_id = os.getenv('DESKTOP_TEST_BUILD')
+    if expected_id and sha256(manifest).hexdigest() != expected_id:
+        raise ValueError('验证期间构建已被替换，请重新运行 make verify')
+    data = json.loads(manifest)
     if data['source_sha256'] != source():
         raise ValueError('源码与构建清单不一致，请重新运行 make build')
-    current = inventory(PREFIX)
-    expected = data['artifacts']
-    for name in sorted(set(current) | set(expected)):
-        if current.get(name) != expected.get(name):
-            raise ValueError(f'构建产物校验失败 {name}，请重新运行 make build')
+    check_records(inventory(PREFIX), data['artifacts'], '构建产物校验失败，请重新运行 make build，文件')
     return PREFIX
 
 

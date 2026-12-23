@@ -6,7 +6,7 @@ mode=${1:-details}
 case $mode in
     hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|chrome) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
-    details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
+    release|details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then
@@ -16,7 +16,8 @@ if [[ ${2:-} != isolated ]]; then
         exit 77
     fi
     exec xvfb-run -a -s "-screen 0 ${size}x24 -nolisten tcp -noreset" \
-        dbus-run-session -- bash tests/desktop/run.sh "$mode" isolated
+        dbus-run-session --config-file="$PWD/tests/desktop/session.conf" -- \
+        bash tests/desktop/run.sh "$mode" isolated
 fi
 [[ $DISPLAY =~ ^:[1-9][0-9]+$ && $XAUTHORITY == */xvfb-run.*/Xauthority &&
    $LAB_DISPLAY == 1 && $DBUS_SESSION_BUS_ADDRESS == unix:path=/tmp/dbus-* ]]
@@ -43,31 +44,35 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
-src="$PWD"
-export FIXTURE_REPO="$tmp/workspace/personal/debian-desktop"
-r="$FIXTURE_REPO"
-mkdir -p "$r"/{wallpapers,picom,x11} "$tmp"/{.runtime,.cache,.config}
-# Verification and copying share the build lock. Never read the installed desktop.
-/usr/bin/python3 -B scripts/build.py stage "$tmp/.local"
-cp -a polybar dunst lockscreen cava "$r/"
-cp -p x11/{xinitrc,confirm-quit.sh} "$r/x11/"
-cp -p x11/{display-events,monitors,scale_policy}.py "$r/x11/"
-cp -p picom/{picom.conf,launch.sh} "$r/picom/"
-# Only Xvfb lacks the hardware vblank source. Keep every production animation.
-sed -i -e 's/^vsync = true;/vsync = false;/' -e '1i log-level = "debug";' "$r/picom/picom.conf"
-ln -s "$src/wallpapers/wallhaven-o5zmwm_1920x1080.png" "$r/wallpapers/"
-ln -s "$r/dunst" "$tmp/.config/dunst"
-ln -s "$r/lockscreen/lock.sh" "$tmp/.local/bin/lock-screen"
-ln -s "$r/cava/start" "$tmp/.local/bin/cava-music"
-ln -s "$r/x11/xinitrc" "$tmp/.xinitrc"
+mkdir -p "$tmp"/{.runtime,.cache,.config,.local/bin}
+export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"
+export XDG_CACHE_HOME="$tmp/.cache" XDG_STATE_HOME="$tmp/.local/state" XDG_DATA_HOME="$tmp/.local/share"
 # Nothing here may change real displays, device levels, DBus activation or input methods.
-for f in "$r/x11/setup-monitors.sh" "$r/wallpapers/set-wallpaper.sh" \
-    "$tmp"/.local/bin/{dbus-update-activation-environment,fcitx5,flameshot,xss-lock}; do
+for f in "$tmp"/.local/bin/{dbus-update-activation-environment,fcitx5,fcitx5-remote,flameshot,xss-lock}; do
     printf '#!/bin/sh\nexit 0\n' >"$f"
     chmod +x "$f"
 done
 for f in "$tmp"/.local/bin/{systemctl,wpctl}; do
     printf '#!/bin/sh\nexit 1\n' >"$f"
+    chmod +x "$f"
+done
+if [[ $mode == release ]]; then
+    ln -s /usr/bin/true "$tmp/.local/bin/feh"
+    /usr/bin/python3 -B tests/desktop/release_login.py
+    exit
+fi
+# Exercise the packaged scripts, configs and libraries. Leave legacy paths
+# empty so a component accidentally reading the installed desktop fails here.
+prefix="$tmp/verified/prefix"
+r="$prefix/share/debian-desktop"
+export FIXTURE_REPO="$r" DEBIAN_DESKTOP_ROOT="$r" DEBIAN_DESKTOP_PREFIX="$prefix"
+/usr/bin/python3 -B scripts/build.py stage "$prefix"
+# Only Xvfb lacks the hardware vblank source. Keep every production animation.
+sed -i -e 's/^vsync = true;/vsync = false;/' -e '1i log-level = "debug";' "$r/picom/picom.conf"
+ln -s "$r/dunst" "$tmp/.config/dunst"
+ln -s "$r/x11/xinitrc" "$tmp/.xinitrc"
+for f in "$r/x11/setup-monitors.sh" "$r/wallpapers/set-wallpaper.sh"; do
+    printf '#!/bin/sh\nexit 0\n' >"$f"
     chmod +x "$f"
 done
 printf '#!/bin/sh\n[ "$1" != get ] || echo "  64%%"\n' >"$r/polybar/audio.sh"
@@ -85,8 +90,6 @@ esac
 LIGHT
 printf '#!/bin/sh\necho "EN"\n' >"$r/polybar/input-method.sh"
 printf 'firefox\nmpv\nnvim\nst\nthunar\n' >"$tmp/.cache/dmenu_run"
-export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"
-export XDG_CACHE_HOME="$tmp/.cache" XDG_STATE_HOME="$tmp/.local/state" XDG_DATA_HOME="$tmp/.local/share"
 export MONITOR=screen
 if [[ $size == 2560x800 || $size == 5760x2160 ]]; then
     if [[ $size == 5760x2160 ]]; then
@@ -128,13 +131,13 @@ NODES
 AUDIO
     chmod +x "$tmp/.local/bin/pw-dump"
 fi
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$prefix/bin:$HOME/.local/bin:$PATH"
 "$HOME/.xinitrc" >"$tmp/init.log" 2>&1 & wm=$!
 for i in {1..90};do
     if xprop -name "polybar-main_$MONITOR" _DWM_LUMEN_DETAILS 2>/dev/null|grep -q 'CARDINAL) = ';then break;fi
     sleep .09
 done
-[[ $(readlink "/proc/$wm/exe") == "$HOME/.local/bin/dwm" ]]
+[[ $(readlink "/proc/$wm/exe") == "$prefix/bin/dwm" ]]
 xprop -name "polybar-main_$MONITOR" _DWM_LUMEN_DETAILS | grep -F 'CARDINAL) = '
 if [[ $MONITOR == right ]];then
     xwininfo -name polybar-main_left |grep -F 'IsViewable'

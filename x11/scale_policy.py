@@ -6,7 +6,8 @@ import sys
 from typing import NamedTuple
 
 SHORT_EDGE, LONG_EDGE = 2160, 3840
-RANDR = Path.home() / ".local/lib/debian-desktop/desktop-randr"
+LIB = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop'
+RANDR = LIB / 'desktop-randr'
 
 
 def output_scale(width, height):

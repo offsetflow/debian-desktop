@@ -49,7 +49,7 @@ PY
             exit 0
         fi
         command -v mpv >/dev/null
-        XWINWRAP="$HOME/.local/bin/xwinwrap"
+        XWINWRAP="${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/bin/xwinwrap"
         if [ ! -x "$XWINWRAP" ]; then
             printf 'live-wallpaper: missing %s\n' "$XWINWRAP" >&2
             exit 1

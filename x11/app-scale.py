@@ -7,13 +7,23 @@ import subprocess
 import sys
 import tempfile
 
+# Vendor desktop files call the shared ~/.local/bin links by absolute path.
+# Keep argv[0] (the vendor's command name) when handing off to the session.
+ENTRY = Path(__file__).resolve()
+if __name__ == "__main__" and os.getenv('DEBIAN_DESKTOP_ROOT'):
+    selected = Path(os.environ['DEBIAN_DESKTOP_ROOT'])/'x11/app-scale.py'
+    if selected != ENTRY:
+        import runpy
+        runpy.run_path(str(selected))['main']()
+        sys.exit()
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scale_policy import LONG_EDGE, SHORT_EDGE, current_scale, snapshot
+from scale_policy import LIB, LONG_EDGE, SHORT_EDGE, current_scale, snapshot
 from scale_registry import IDE, LOCAL, SYSTEM, SYSTEM_BIN, adapter_for
 
 HOME = Path.home()
 NATIVE = HOME / ".local/lib/debian-desktop/native"
-MONITOR_MODULE = HOME / ".local/lib/debian-desktop/libchromium-scale.so"
+MONITOR_MODULE = LIB / 'libchromium-scale.so'
 WINDOW_MODULE = MONITOR_MODULE.with_name("libgtk-window-scale.so")
 VOLUME_MODULE = MONITOR_MODULE.parent / "pavucontrol/libpavucontrol-scale.so"
 OPTIONS = Path(__file__).resolve().with_name("jetbrains-4k.vmoptions")
@@ -244,7 +254,8 @@ def managed(name):
     if not name or Path(name).name != name:
         return False
     path = HOME / ".local/bin" / name
-    return path.is_symlink() and path.readlink() == Path(__file__).resolve()
+    return path.is_symlink() and path.readlink() in (
+        ENTRY, HOME/'workspace/personal/debian-desktop/x11/app-scale.py')
 
 
 def command(name, args, scale, display=None):
@@ -263,7 +274,7 @@ def explain(name, display):
     }
 
 
-if __name__ == "__main__":
+def main():
     app = Path(sys.argv[0]).name
     if app == "app-scale.py":
         if sys.argv[1:] == ["--scale"]:
@@ -278,3 +289,7 @@ if __name__ == "__main__":
             os.execve(argv[0], argv, env)
         except FileNotFoundError:
             sys.exit(f"{app}: executable not found: {argv[0]}")
+
+
+if __name__ == "__main__":
+    main()

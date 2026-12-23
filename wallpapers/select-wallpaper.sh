@@ -2,6 +2,11 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# Releases carry the default wallpaper. The larger gallery remains shared.
+gallery="$HOME/workspace/personal/debian-desktop/wallpapers"
+if [ ! -d "$gallery" ] || [ -z "${DEBIAN_DESKTOP_ROOT:-}" ]; then
+    gallery="$SCRIPT_DIR"
+fi
 
 if ! command -v nsxiv >/dev/null 2>&1; then
     printf '%s\n' "select-wallpaper: nsxiv is not installed" >&2
@@ -11,7 +16,7 @@ fi
 # nsxiv 以缩略图模式充当可视化筛选器：
 # Shift+Q 输出当前图片；也可以用 m 标记图片后按 q 输出。
 selected=$(
-    find "$SCRIPT_DIR" -maxdepth 1 -type f \
+    find "$gallery" -maxdepth 1 -type f \
         \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \
         -o -iname '*.gif' -o -iname '*.webp' \) \
         -print |

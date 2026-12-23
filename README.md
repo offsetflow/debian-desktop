@@ -15,6 +15,9 @@
 | `make build` | 在临时 HOME 中调用现有构建脚本，全部成功后更新 `.build/prefix/` 和清单 |
 | `make test-desktop` | 核对源码和构建产物，启动隔离桌面并执行关键场景 |
 | `make verify` | 依次执行测试、构建和桌面验证，任何必测阶段失败都会返回非零状态 |
+| `make upgrade` | 完整验证当前工作区，成功后保存桌面版本并选为下次登录版本 |
+| `make versions` | 查看下次登录的版本、各版本的前一版及校验状态 |
+| `make rollback` | 校验并选择上一版，无需联网或重新编译 |
 
 在一个干净的 Debian 13 环境中，可以先安装开发依赖。这个清单不包含内核和 NVIDIA 驱动。只跑第一组测试时可把 `--ci-packages` 换成 `--test-packages`。
 
@@ -37,7 +40,7 @@ make test-desktop DESKTOP_TESTS="transfer chrome"
 ```
 
 - `transfer` 覆盖双屏布局、普通浮窗、铺满工作区的窗口以及 FlClash 入口。`chrome` 使用独立的临时资料目录和空白页，未安装 Google Chrome 时显示 `SKIP`。
-- 默认还会检查亮度事件、应用缩放、顶栏与通知、GTK 文件选择器和退出确认。需要其他场景时参见[隔离测试](docs/desktop.md#隔离测试)。
+- 默认还会验证版本切换、亮度事件、应用缩放、顶栏与通知、GTK 文件选择器和退出确认。需要其他场景时参见[隔离测试](docs/desktop.md#隔离测试)。
 - `.build/manifest.json` 记录 Git 提交、工作区变化、源码摘要、组件版本和产物校验值。源码变更、文件缺失或内容被替换都会阻止测试。可运行 `make build` 重新构建。
 - `.build/reports/` 保存每项日志和 `unit.json`、`desktop.json`。缺少必测依赖时检查会失败。GitHub Actions 在推送到 `main` 和提交合并请求时运行相同的检查。
 
@@ -59,6 +62,15 @@ cd ~/workspace/personal/debian-desktop
 
 ## 更新与恢复
 
-日常开发先用 `make verify`。准备启用改动时，按[组件更新说明](docs/desktop.md#在已安装依赖的机器上更新)选择对应安装脚本。它们会重新编译到用户目录。更新 dwm 后，下次正常登录加载新版本。
+在已安装的机器上，以桌面用户进入仓库。只想测试时用 `make verify`。要在下次登录使用当前代码，执行 `make upgrade`。它会自动运行完整验证，保留现有的 `~/.local/bin` 和正在运行的会话。代码拉取、系统软件包更新和退出桌面仍由用户决定。
 
-构建失败时保留最近一次成功构建的目录。实机更新后如需恢复，先保存本地修改，再从已验证的提交重新构建并安装受影响的组件。当前没有自动回滚或自动部署。个人关联、密钥和代理订阅留在仓库外。
+如果新版启动失败，在 TTY 中执行以下命令。回滚不依赖 `.build/` 目录。
+
+```sh
+cd ~/workspace/personal/debian-desktop
+make versions
+make rollback
+startx
+```
+
+首次回滚会恢复 `checkout` 模式，使用原有安装文件和工作区脚本。也可用 `make rollback VERSION=版本号` 选择已保存的版本。完整操作与恢复边界见[版本管理](docs/desktop.md#版本管理)。

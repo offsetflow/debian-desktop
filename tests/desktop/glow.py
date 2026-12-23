@@ -1,4 +1,5 @@
 """Measure compositor output in a private, black-background lab display."""
+import os
 import subprocess
 from pathlib import Path
 from input import (Gdk, active, check_focus_border, click, mod, prop, root,
@@ -11,7 +12,7 @@ def rgb(x, y):
 
 def check():
     apps=[]
-    binary = Path.home()/'.local/bin/st'
+    binary = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])/'bin/st'
 
     def new(geom='52x15+320+225'):
         p = subprocess.Popen([str(binary), '-c', 'st', '-t', 'Halo', '-g', geom,

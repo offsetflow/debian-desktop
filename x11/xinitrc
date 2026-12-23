@@ -1,8 +1,27 @@
 #!/bin/sh
 
+# Pin all child processes to one physical directory for this login. A later
+# change of the release link cannot mix two versions in the running session.
+desktop=$(dirname "$(dirname "$(readlink -f "$0")")")
+case "$desktop" in
+    */prefix/share/debian-desktop)
+        prefix=${desktop%/share/debian-desktop} ;;
+    *)
+        prefix="$HOME/.local"
+        current="$prefix/share/debian-desktop/releases/current"
+        if [ -L "$current" ] || [ -e "$current" ]; then
+            exec /usr/bin/python3 -B "$desktop/scripts/release.py" start "$@"
+        fi ;;
+esac
+export DEBIAN_DESKTOP_ROOT="$desktop" DEBIAN_DESKTOP_PREFIX="$prefix"
+export PATH="$HOME/.local/bin:$PATH"
+if [ "$prefix" != "$HOME/.local" ]; then
+    export PATH="$prefix/bin:$PATH"
+fi
+
 # 设置显示器布局。外接屏始终作为主屏，参数决定它位于笔记本屏的左侧还是右侧。
 monitor_position=${1:-right}
-"$HOME/workspace/personal/debian-desktop/x11/setup-monitors.sh" "$monitor_position" || exit $?
+"$desktop/x11/setup-monitors.sh" "$monitor_position" || exit $?
 
 # 本机代理由 FlClash 管理；会话启动时不自动拉起旧 Mihomo。
 # 让 dwm 及其启动的应用使用现有的本机代理端口。
@@ -26,10 +45,24 @@ export XDG_CURRENT_DESKTOP="dwm"
 export XDG_SESSION_DESKTOP="dwm"
 export XDG_SESSION_TYPE="x11"
 
+# systemd reads this file on each portal start. Bind it to this login so a
+# later upgrade/rollback cannot redirect dialogs in the running desktop.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    (
+        umask 077
+        tmp=$(mktemp "$XDG_RUNTIME_DIR/.desktop-portal.XXXXXXXX") || exit 1
+        trap 'rm -f -- "$tmp"' EXIT
+        printf 'GTK3_MODULES=%s/lib/debian-desktop/libportal-scale.so\n' "$prefix" >"$tmp" &&
+            mv -fT "$tmp" "$XDG_RUNTIME_DIR/debian-desktop-portal.env"
+    ) || printf '%s\n' '无法记录当前会话的 GTK Portal 模块' >&2
+fi
+
 if command -v dbus-update-activation-environment >/dev/null 2>&1 &&
     dbus-update-activation-environment --systemd \
         DISPLAY \
         XAUTHORITY \
+        DEBIAN_DESKTOP_ROOT \
+        DEBIAN_DESKTOP_PREFIX \
         XDG_CURRENT_DESKTOP \
         XDG_SESSION_DESKTOP \
         XDG_SESSION_TYPE; then
@@ -55,7 +88,7 @@ export SDL_IM_MODULE="fcitx"
 # 每个 X11 会话都替换遗留的 fcitx5，确保 XIM 注册到当前 X Server。
 # 否则旧进程仍可服务使用 D-Bus 的浏览器，但 st 等 XIM 客户端无法输入中文。
 if command -v fcitx5 >/dev/null 2>&1; then
-    ime="$HOME/workspace/personal/debian-desktop/fcitx5/launch.sh"
+    ime="$desktop/fcitx5/launch.sh"
     if [ -x "$ime" ]; then
         "$ime" >/dev/null 2>&1 || true
     else
@@ -63,31 +96,28 @@ if command -v fcitx5 >/dev/null 2>&1; then
     fi
 fi
 
-# 先启用用户启动入口，让常驻 Flameshot 和截图快捷键都使用 X11 原生像素坐标。
-export PATH="$HOME/.local/bin:$PATH"
-
 # 常驻 Flameshot，使 Alt + Shift + A 截图写入 X11 剪贴板后能够继续粘贴。
 if command -v flameshot >/dev/null 2>&1; then
     flameshot >/dev/null 2>&1 &
 fi
 
 # 设置桌面壁纸。脚本执行完成后 feh 不需要常驻。
-"$HOME/workspace/personal/debian-desktop/wallpapers/set-wallpaper.sh"
+"$desktop/wallpapers/set-wallpaper.sh"
 
 # 由新版 dwm 直接向 Lumen 发布窗口状态，显示器位置可随登录参数变化。
-"$HOME/workspace/personal/debian-desktop/picom/launch.sh"
+"$desktop/picom/launch.sh"
 
 # 启动轻量通知守护进程；自定义通知中心从 Dunst 的内存历史读取通知。
 if command -v dunst >/dev/null 2>&1; then
-    "$HOME/workspace/personal/debian-desktop/dunst/launch.sh"
+    "$desktop/dunst/launch.sh"
 fi
 
 # 让系统挂起和 X11 屏保事件进入同一套 i3lock 界面。xss-lock 会等待锁屏
 # 进程真正取得输入控制后再允许挂起，避免唤醒时短暂露出桌面。
-if command -v xss-lock >/dev/null 2>&1 && [ -x "$HOME/.local/bin/lock-screen" ]; then
-    xss-lock --transfer-sleep-lock -- "$HOME/.local/bin/lock-screen" >/dev/null 2>&1 &
+if command -v xss-lock >/dev/null 2>&1 && [ -x "$prefix/bin/lock-screen" ]; then
+    xss-lock --transfer-sleep-lock -- "$prefix/bin/lock-screen" >/dev/null 2>&1 &
     # 先接入锁屏再异步准备模糊壁纸，避免阻塞登录和挂起。
-    "$HOME/.local/bin/lock-screen" --prepare >/dev/null 2>&1 &
+    "$prefix/bin/lock-screen" --prepare >/dev/null 2>&1 &
 fi
 
 # 用户自行提供 Xresources 时才载入；仓库不维护空置的 Xresources。
@@ -96,7 +126,7 @@ if [ -r "$HOME/.Xresources" ] && command -v xrdb >/dev/null 2>&1; then
 fi
 
 # 只在物理插拔时重选显示模式和主屏顶栏。事件监听随 X11 会话一起结束。
-watcher="$HOME/workspace/personal/debian-desktop/x11/display-events.py"
+watcher="$desktop/x11/display-events.py"
 if [ -x "$watcher" ]; then
     mkdir -p "${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop"
     "$watcher" "$monitor_position" </dev/null \
@@ -105,10 +135,10 @@ fi
 
 # startx 不处理 XDG 自启动项。只启动用户已启用的 FlClash，异步等待顶栏。
 if [ -r "${XDG_CONFIG_HOME:-"$HOME/.config"}/autostart/FlClash.desktop" ]; then
-    "$HOME/workspace/personal/debian-desktop/x11/start-flclash.py" </dev/null >/dev/null 2>&1 &
+    "$desktop/x11/start-flclash.py" </dev/null >/dev/null 2>&1 &
 fi
 
 # 由 startx 启动 dwm。
 # 优先使用当前用户下的编译结果，避免依赖系统目录里的旧版本。
 # exec 让 dwm 接管当前 X11 会话；退出 dwm 时，X11 会话随之结束。
-exec "$HOME/.local/bin/dwm"
+exec "$prefix/bin/dwm"

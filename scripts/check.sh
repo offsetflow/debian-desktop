@@ -8,7 +8,7 @@ OMZ_REPOSITORY=${OMZ_REPOSITORY:-https://github.com/yaocccc/omz.git}
 GETENT_BIN=${GETENT_BIN:-getent}
 TARGET_USER=${TARGET_USER:-${SUDO_USER:-$USER}}
 failed=0
-picom_bin="$HOME/.local/bin/picom"
+prefix="$HOME/.local"
 mise_bin="$HOME/.local/bin/mise"
 python_bin=${PYTHON_BIN:-/usr/bin/python3}
 
@@ -16,6 +16,15 @@ case "${1:-}" in
     --desktop|'') ;;
     *) echo "usage: $0 [--desktop]" >&2; exit 2 ;;
 esac
+
+current="$HOME/.local/share/debian-desktop/releases/current"
+if [ -L "$current" ] || [ -e "$current" ]; then
+    prefix=$(/usr/bin/python3 -B "$SCRIPT_DIR/release.py" prefix) || exit 1
+    export PATH="$prefix/bin:$PATH" DEBIAN_DESKTOP_PREFIX="$prefix"
+    export DEBIAN_DESKTOP_ROOT="$prefix/share/debian-desktop"
+    printf 'check: selected prefix %s\n' "$prefix"
+fi
+picom_bin="$prefix/bin/picom"
 
 check_commands() {
     for command_name do
@@ -74,7 +83,7 @@ check_link "$REPO_DIR/x11/start-dwm.sh" "$HOME/.local/bin/dwm-right"
 check_link lumen-dwm-compositor "$picom_bin"
 
 if ! "$python_bin" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).panel_open' \
-    "$HOME/.local/lib/debian-desktop/libdetails.so" >/dev/null 2>&1; then
+    "$prefix/lib/debian-desktop/libdetails.so" >/dev/null 2>&1; then
     printf 'check: cannot load libdetails.so, run scripts/install-polybar.sh\n' >&2
     failed=1
 fi
@@ -96,8 +105,8 @@ if ! "$python_bin" -B "$REPO_DIR/x11/app-scale.py" --scale >/dev/null 2>&1; then
 fi
 check_executable "$REPO_DIR/x11/display-events.py"
 check_executable "$REPO_DIR/scripts/install-randr.sh"
-check_executable "$HOME/.local/lib/debian-desktop/desktop-randr"
-check_executable "$HOME/.local/lib/debian-desktop/hdmi-levels"
+check_executable "$prefix/lib/debian-desktop/desktop-randr"
+check_executable "$prefix/lib/debian-desktop/hdmi-levels"
 check_executable "$REPO_DIR/scripts/install-app-scale.py"
 for app in clion idea MemoryAnalyzer; do
     if [ -L "$HOME/.local/lib/debian-desktop/native/$app" ]; then
@@ -124,13 +133,13 @@ check_executable "$REPO_DIR/fcitx5/launch.sh"
 check_link "$REPO_DIR/x11/portal-scale.conf" "$HOME/.config/systemd/user/xdg-desktop-portal-gtk.service.d/50-desktop-scale.conf"
 for module in portal-scale chromium-scale gtk-window-scale; do
     if ! "$python_bin" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).gtk_module_init' \
-        "$HOME/.local/lib/debian-desktop/lib$module.so" >/dev/null 2>&1; then
+        "$prefix/lib/debian-desktop/lib$module.so" >/dev/null 2>&1; then
         printf 'check: cannot load GTK module lib%s.so\n' "$module" >&2
         failed=1
     fi
 done
 if ! "$python_bin" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).g_io_module_load' \
-    "$HOME/.local/lib/debian-desktop/pavucontrol/libpavucontrol-scale.so" >/dev/null 2>&1; then
+    "$prefix/lib/debian-desktop/pavucontrol/libpavucontrol-scale.so" >/dev/null 2>&1; then
     printf 'check: cannot load pavucontrol module, run scripts/install-app-scale-modules.sh\n' >&2
     failed=1
 fi
@@ -161,7 +170,7 @@ if [ -n "$fdfind_path" ]; then
     check_link "$fdfind_path" "$HOME/.local/bin/fd"
 fi
 
-check_executable "$HOME/.local/bin/xwinwrap"
+check_executable "$prefix/bin/xwinwrap"
 check_executable "$REPO_DIR/wallpapers/live-wallpaper.sh"
 check_executable "$REPO_DIR/wallpapers/download-los-angeles-night.sh"
 check_executable "$REPO_DIR/wallpapers/download-new-york-night.sh"

@@ -4,11 +4,11 @@
 set -eu
 umask 077
 here=$(dirname "$(readlink -f "$0")")
-locker="$HOME/.local/bin/i3lock-color"
+locker="${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/bin/i3lock-color"
 case "$#:$*" in
     0:) ;;
-    1:--prepare) exec /usr/bin/python3 "$here/background.py" ;;
-    2:--preview\ *) exec /usr/bin/python3 "$here/background.py" --preview "$2" ;;
+    1:--prepare) exec /usr/bin/python3 -B "$here/background.py" ;;
+    2:--preview\ *) exec /usr/bin/python3 -B "$here/background.py" --preview "$2" ;;
     *) printf '%s\n' 'lock-screen [--preview OUTPUT.png]' >&2; exit 2 ;;
 esac
 if [ ! -x "$locker" ]; then
@@ -19,7 +19,7 @@ fi
 # launches can materialize a new wallpaper, falling back to solid navy.
 set --
 if [ -n "${XSS_SLEEP_LOCK_FD:-}" ]; then set -- --cached; fi
-info=$(/usr/bin/timeout 3 /usr/bin/python3 "$here/background.py" "$@" 2>/dev/null) || info="1080 -"
+info=$(/usr/bin/timeout 3 /usr/bin/python3 -B "$here/background.py" "$@" 2>/dev/null) || info="1080 -"
 unit=${info%% *}
 image=${info#* }
 case "$unit" in ''|*[!0-9]*) unit=1080 ;; esac

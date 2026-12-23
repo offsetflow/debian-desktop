@@ -15,7 +15,7 @@ from layout import Box
 CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME = range(7)
 CLIENT_INFO = 9
 FLOAT_BARS, WM_PID = 11, 12
-LIB = Path.home()/'.local/lib/debian-desktop/libdetails.so'
+LIB = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop/libdetails.so'
 
 
 class Event(ct.Structure):

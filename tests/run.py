@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT/'.build/reports'
 USER = pwd.getpwuid(os.getuid()).pw_name
-DEFAULT = 'transfer brightness apps hidpi panels portal quit chrome'.split()
+DEFAULT = 'release transfer brightness apps hidpi panels portal quit chrome'.split()
 DESKTOP = set(DEFAULT + 'details dual grid stress glow opening meter cava lock lock-dual lock-hidpi sleep fallback'.split())
 
 
@@ -43,6 +43,7 @@ def run(command, log):
         for key in ('DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
                     'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME',
                     'XDG_RUNTIME_DIR', 'LAB_DISPLAY', 'LAB_OUTPUT', 'MAKEFLAGS', 'MAKELEVEL',
+                    'DEBIAN_DESKTOP_ROOT', 'DEBIAN_DESKTOP_PREFIX',
                     'PYTHONPATH', 'PYTHONHOME', 'MFLAGS', 'PYTHONOPTIMIZE'):
             env.pop(key, None)
         return subprocess.run(['timeout', '--kill-after=5s', '180s', *command], env=env, cwd=ROOT,

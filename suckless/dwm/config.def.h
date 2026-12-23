@@ -7,7 +7,7 @@ static const int showbar            = 1;        /* 0 means no bar */
 static const int topbar             = 1;        /* 0 means bottom bar */
 static const int usealtbar          = 1;        /* 1 means use non-dwm status bar */
 static const char *altbarclass      = "Polybar"; /* alternate bar class name */
-static const char *altbarcmd        = "$HOME/workspace/personal/debian-desktop/polybar/launch.sh"; /* alternate bar launch command */
+static const char *altbarcmd        = "\"${DEBIAN_DESKTOP_ROOT:-$HOME/workspace/personal/debian-desktop}/polybar/launch.sh\""; /* alternate bar launch command */
 static const char *fonts[]          = { "JetBrains Mono:size=11" };
 static const char *overviewfonts[]  = { "JetBrains Mono:pixelsize=22" };
 static const char dmenufont[]       = "JetBrains Mono:size=11";
@@ -123,9 +123,9 @@ static const char *dmenucmd[] = { "dmenu_run", "-i", "-m", dmenumon, "-fn", dmen
 static const char *termcmd[]  = { "st", NULL };
 static const char *filecmd[]  = { "thunar", NULL };
 static const char *flclashcmd[] = { "FlClash", NULL };
-static const char *wallpaperselectcmd[] = { "/bin/sh", "-c", "$HOME/workspace/personal/debian-desktop/wallpapers/select-wallpaper.sh", NULL };
+static const char *wallpaperselectcmd[] = { "/bin/sh", "-c", "\"${DEBIAN_DESKTOP_ROOT:-$HOME/workspace/personal/debian-desktop}/wallpapers/select-wallpaper.sh\"", NULL };
 static const char *screenshotcmd[] = { "flameshot", "gui", "--clipboard", NULL };
-static const char *lockcmd[] = { "/bin/sh", "-c", "$HOME/.local/bin/lock-screen", NULL };
+static const char *lockcmd[] = { "/bin/sh", "-c", "\"${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/bin/lock-screen\"", NULL };
 
 static const Key keys[] = {
 	/* modifier                     key        function        argument */

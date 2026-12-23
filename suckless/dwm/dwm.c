@@ -1684,7 +1684,7 @@ quit(const Arg *arg)
 		return;
 	/* Only a successful prompt writes the confirmation byte. */
 	snprintf(cmd, sizeof cmd,
-		"\"$HOME/workspace/personal/debian-desktop/x11/confirm-quit.sh\" %d"
+		"\"${DEBIAN_DESKTOP_ROOT:-$HOME/workspace/personal/debian-desktop}/x11/confirm-quit.sh\" %d"
 		" >/dev/null && printf y", selmon->num);
 	quitmenu = popen(cmd, "re");
 }

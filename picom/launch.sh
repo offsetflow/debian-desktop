@@ -4,5 +4,5 @@ set -eu
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 logdir=${XDG_CACHE_HOME:-"$HOME/.cache"}/picom
 mkdir -p "$logdir"
-"$HOME/.local/bin/lumen-dwm-compositor" --config "$dir/picom.conf" \
+"${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/bin/lumen-dwm-compositor" --config "$dir/picom.conf" \
     >"$logdir/picom.log" 2>&1 &

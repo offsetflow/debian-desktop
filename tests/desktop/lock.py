@@ -9,7 +9,8 @@ from input import combo, out, shot, until, wait, windows
 mode = os.environ['LAB_DETAILS']
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.')
-program = home/'.local/bin/lock-screen'
+prefix = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])
+program = prefix/'bin/lock-screen'
 assert program.resolve() == Path(os.environ['FIXTURE_REPO'])/'lockscreen/lock.sh'
 cache = Path(os.environ['XDG_RUNTIME_DIR'])/'dwm-lumen-lock/wallpaper.png'
 
@@ -28,7 +29,7 @@ if mode == 'sleep':
     with os.fdopen(readfd, 'rb') as reader:
         assert select.select([reader], [], [], 4)[0] and reader.read(1) == b''
     assert child.poll() is None
-    assert Path(f'/proc/{child.pid}/exe').resolve() == (home/'.local/bin/i3lock-color').resolve()
+    assert Path(f'/proc/{child.pid}/exe').resolve() == (prefix/'bin/i3lock-color').resolve()
     print('PASS: installed locker closed the inherited sleep descriptor')
 else:
     combo('Alt_L', 'Shift_L', 'l')

@@ -8,6 +8,8 @@
 
 ## 目录和入口
 
+下表说明原安装模式下的各组件。使用[版本管理](#版本管理)后，修改桌面程序或会话脚本需重新执行 `make upgrade`，并在下次登录时加载。
+
 | 路径 | 主要职责 | 修改后如何生效 |
 | --- | --- | --- |
 | `x11/xinitrc`、`x11/setup-monitors.sh`、`x11/monitors.py` | 显示器、壁纸、输入法、Lumen、通知、锁屏和最终的 dwm 进程 | 下次启动 X11 |
@@ -128,9 +130,31 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 - 日历、通知中心、音乐和预览卡片在内屏和主屏分别留出 7px、10px。通知中心的正文最多显示两行。Dunst 跟随键盘焦点，按每块屏幕的实际 DPI 缩放字号、图标、卡片和顶栏偏移。当前内屏和 4K 屏的弹窗宽度分别约为 474px 和 636px。
 - 用 `tests/setup_monitors_test.sh`、`tests/display_events_test.sh`、`tests/polybar_helpers_test.sh` 模拟显示器与设备，不操作真实硬件。下面的 `hidpi` 模式还验证空标签、总览标题和弹层。
 
+## 版本管理
+
+日常更新用 `make upgrade`，只验证代码用 `make verify`。两个命令都运行完整的默认场景，忽略 `DESKTOP_TESTS` 子集。升级要求 `~/.xinitrc` 已链接到当前仓库的 `x11/xinitrc`。遇到自定义入口时会停止并保留原文件。首次安装步骤见 [README](../README.md#首次安装到实际机器)。
+
+| 操作 | 命令 |
+| --- | --- |
+| 测试、构建并选择新版本 | `make upgrade` |
+| 查看下次启动的版本和已保存版本 | `make versions` |
+| 回到当前选中版本的上一版 | `make rollback` |
+| 切换到列表中的完整版本号 | `make rollback VERSION=版本号` |
+| 恢复原安装模式 | `make rollback VERSION=checkout` |
+| 查看当前桌面终端继承的程序目录 | `printenv DEBIAN_DESKTOP_PREFIX` |
+
+### 切换与恢复
+
+1. 构建器把程序、动态库、字体、默认壁纸及 Git 跟踪的会话脚本和配置打包到 `.build/prefix/`。验证覆盖本地修改，新加的运行文件需要纳入 Git 和 `scripts/build.py` 的 `RUNTIME` 清单。版本列表会标记构建时含工作区改动的版本。
+2. 升级在 `~/.local/share/debian-desktop/releases/` 内复制并检查完整版本。每个目录含 `prefix/` 和 `manifest.json`。版本号由 Git 提交前缀和清单摘要组成。验证失败、发布中断或验证期间版本被其他操作切换，都不会覆盖原选择。重复发布相同的构建会复用现有版本。
+3. 成功后原子替换 `current` 软链接。已启动的 dwm 进程继续使用本次登录确定的真实目录。下一次运行 `startx`、`dwm-left` 或 `dwm-right` 时，登录入口重新校验文件和链接，再启动选中的版本。GTK Portal 在服务启动时读取登录时记录的模块路径。已有对话框和服务不会被强制重启。
+4. 若登录失败，在 TTY 进入仓库执行 `make rollback`，再用原来的启动命令登录。回滚只需读取当前清单和校验目标版本。即使当前二进制已损坏，仍可切换。若当前清单也损坏，先执行 `make versions`，再显式指定可用版本或 `VERSION=checkout`。
+
+首次升级的前一版是 `checkout`，它使用原来的 `~/.local` 程序和仓库工作区脚本。若原来的 `~/.local/bin/dwm` 缺失或无法执行，回滚会停止并保留已选版本。升级保留所有已保存版本。回滚只切换打包的桌面文件，Git 工作区、登录入口、应用注册、Shell、系统软件包、个人设置、额外壁纸和用户数据仍由原位置管理。GitHub Actions 只在隔离环境验证，不发布到实机。
+
 ## 在已安装依赖的机器上更新
 
-先运行 `make verify`。下面的命令会更新实际用户目录，按改动范围选择要启用的组件。
+以下单组件安装命令用于维护 `checkout` 模式，执行前先运行 `make verify`。它们会写入原安装目录，已保存的版本保持不变。
 
 `scripts/install-randr.sh` 使用 `libxcb-randr0-dev`、`libxrandr-dev`、`libxnvctrl-dev`、`libxext-dev` 和 X11 开发头文件，依赖由 `scripts/prepare-desktop.sh` 管理。它将 `desktop-randr` 和 `hdmi-levels` 安装到 `~/.local/lib/debian-desktop/`。修改缩放阈值后同时重新编译 RandR 工具和应用缩放模块。
 
@@ -152,17 +176,17 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 ## 快速检查
 
 - 在桌面执行 `./scripts/check.sh --desktop` 核对入口、依赖和顶栏动态库。用 `readlink /proc/$(pgrep -u "$USER" -x dwm | head -1)/exe` 核对实际运行的窗口管理器。当前窗口可通过 `xprop _DWM_LUMEN_V1 _DWM_LUMEN_CLIENT_V1` 点击检查。
-- `Alt + Shift + L` 手动锁屏和 `xss-lock` 挂起保护共用 `~/.local/bin/lock-screen`。登录时异步预热背景。挂起时只读缓存，缓存不可用则采用深蓝底。密码验证由 i3lock-color 和系统 PAM 完成。
+- `Alt + Shift + L` 手动锁屏和 `xss-lock` 挂起保护共用本次登录的 `lock-screen`。登录时异步预热背景。挂起时只读缓存，缓存不可用则采用深蓝底。密码验证由 i3lock-color 和系统 PAM 完成。
 - `lock-screen --preview "$HOME/.cache/lock-preview.png"` 只输出拼接后的双屏背景。时钟、日期和输入反馈由锁屏程序实时绘制。
 - 查看 `~/.cache/picom/picom.log`、`~/.cache/polybar/<显示器名>.log` 和 `~/.cache/polybar/details.log`。设置了 XDG 缓存目录时按该路径查找。
 
 ## 隔离测试
 
-`make verify` 自动执行常规检查和关键桌面场景。直接运行桌面场景时，构建器会先比较当前源码摘要和 `.build/manifest.json`，逐个校验可执行文件、动态库、链接和字体，再把同一份构建复制到私有测试目录。即使已安装的 dwm 可以使用，缺少构建产物也会失败。
+`make verify` 自动执行常规检查和关键桌面场景。构建器会先比较当前源码摘要和 `.build/manifest.json`，逐个校验可执行文件、动态库、脚本、链接和字体，再把同一份构建复制到私有测试目录。即使已安装的 dwm 可以使用，缺少构建产物也会失败。默认的 `release` 场景从临时用户的 `~/.xinitrc` 启动真实 dwm，切换版本后再打开 st，核对现有会话继续使用原版本。
 
 ```bash
 make verify
-make test-desktop DESKTOP_TESTS="transfer brightness apps hidpi panels portal quit chrome"
+make test-desktop DESKTOP_TESTS="release transfer brightness apps hidpi panels portal quit chrome"
 make test-desktop DESKTOP_TESTS="details dual grid stress glow opening meter cava"
 make test-desktop DESKTOP_TESTS="lock lock-dual lock-hidpi sleep fallback"
 ```

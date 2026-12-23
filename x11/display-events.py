@@ -78,7 +78,7 @@ def watch(position):
         # the last verified snapshot only to its short-lived change handler.
         remember(lock, signature(snapshot()))
         os.set_inheritable(lock.fileno(), True)
-        listener = Path.home()/".local/lib/debian-desktop/desktop-randr"
+        listener = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop/desktop-randr'
         os.execv(listener, [listener, "--watch", Path(__file__).resolve(), "--change",
                             position, str(lock.fileno())])
 

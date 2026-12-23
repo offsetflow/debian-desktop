@@ -19,15 +19,19 @@ def window():
     return next((w for w in windows() if w[2].lower() == 'google-chrome' and w[5] > 500), None)
 
 
+def ready(geometries, kind):
+    w = window()
+    return (w and w[3:] in geometries and
+            f' = {kind}, ' in prop(w[0], '_DWM_LUMEN_V1'))
+
+
 def expect(geometry, kind):
-    def ready():
-        w = window()
-        return (w and w[3:] == geometry and
-                f' = {kind}, ' in prop(w[0], '_DWM_LUMEN_V1'))
-    until(ready, 10)
+    def settled():
+        return ready((geometry,), kind)
+    until(settled, 10)
     # Reject a late client resize after the WM's initial configure.
     wait(.35)
-    assert ready(), (window(), geometry)
+    assert settled(), (window(), geometry)
     info = subprocess.check_output(['xwininfo','-id',window()[0]], text=True)
     assert re.search(r'Border width:\s*0\b', info), info
 
@@ -54,8 +58,11 @@ proc = subprocess.Popen([
     'about:blank'
 ], stdout=subprocess.DEVNULL)
 try:
-    until(window, 15)
-    if window()[3] < 1920:
+    # Before dwm manages the client Chrome can briefly advertise its requested
+    # position on the left. Never send a transfer based on that provisional X.
+    until(lambda: ready((inner, outer), 1), 15)
+    if window()[3:] == inner:
+        expect(inner, 1)
         transfer(outer, 1)
     expect(outer, 1)
     transfer(inner, 1)

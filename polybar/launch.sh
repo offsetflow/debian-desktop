@@ -22,7 +22,7 @@ printf '%s\n' "$monitors" | while IFS= read -r line; do
     [ -n "$monitor" ] || continue
     # 登录和重新接入外屏时各检查一次。校正不可用时照常启动顶栏。
     if [ "$monitor" = HDMI-0 ]; then
-        "$HOME/.local/lib/debian-desktop/hdmi-levels" apply || :
+        "${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/lib/debian-desktop/hdmi-levels" apply || :
     fi
     # 重复运行时不叠加顶栏，也不结束其他 X 会话上的进程。
     if xwininfo -name "polybar-main_$monitor" >/dev/null 2>&1; then

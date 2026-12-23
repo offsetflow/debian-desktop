@@ -15,3 +15,8 @@ fi
 if [[ -x "$HOME/.local/bin/mise" ]]; then
     eval "$("$HOME/.local/bin/mise" activate zsh)"
 fi
+
+# Keep st, dmenu and other desktop tools on this session's selected version.
+if [[ -n "${DEBIAN_DESKTOP_PREFIX:-}" && "$DEBIAN_DESKTOP_PREFIX" != "$HOME/.local" ]]; then
+    export PATH="$DEBIAN_DESKTOP_PREFIX/bin:$PATH"
+fi

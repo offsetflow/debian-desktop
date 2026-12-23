@@ -6,7 +6,7 @@ action="${1:-get}"
 
 # 保留外屏的高亮校正。直接使用 --brightness 会替换整张曲线并引起偏色。
 if [ "$monitor" = HDMI-0 ] && [ -z "${XRANDR_BIN:-}" ]; then
-    "$HOME/.local/lib/debian-desktop/hdmi-levels" "$action"
+    "${DEBIAN_DESKTOP_PREFIX:-$HOME/.local}/lib/debian-desktop/hdmi-levels" "$action"
     case $? in
         0) exit 0 ;;
         3) : ;;  # EDID 明确属于另一型号，沿用通用控制。

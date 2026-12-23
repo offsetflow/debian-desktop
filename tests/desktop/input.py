@@ -67,7 +67,16 @@ def prop(window, name):
 
 
 def tree():
-    raw = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
+    # A temporary child (e.g. Chrome's F11 popup) may disappear between
+    # XQueryTree and XGetGeometry. Retry only this read, never the input.
+    for attempt in range(3):
+        query = subprocess.run(['xwininfo', '-root', '-tree'], text=True, capture_output=True)
+        if not query.returncode:
+            raw = query.stdout
+            break
+        if attempt == 2 or not re.search(r'Bad (Window|Drawable)', query.stderr):
+            raise RuntimeError(query.stderr)
+        wait()
     return [ (wid, name, wmclass, *map(int, (x, y, w, h))) for wid, name, wmclass, w, h, x, y in
              re.findall(r'(0x[\da-f]+) (?:"(.*?)"|\(has no name\)): \(".*?" "(.*?)"\)\s+(\d+)x(\d+)\+(-?\d+)\+(-?\d+)', raw)]
 

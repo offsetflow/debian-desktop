@@ -9,7 +9,7 @@ from input import combo, move, prop, root, until, wait, windows
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
 assert os.environ['DBUS_SESSION_BUS_ADDRESS'].startswith('unix:path=/tmp/dbus-')
-module = home/'.local/lib/debian-desktop/libportal-scale.so'
+module = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])/'lib/debian-desktop/libportal-scale.so'
 assert module.is_file()
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 name = 'org.freedesktop.impl.portal.desktop.gtk'

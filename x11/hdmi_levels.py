@@ -1,11 +1,11 @@
 """Keep the documented manual calibration commands available after the native build."""
 import os
-from pathlib import Path
 import sys
+from scale_policy import LIB
 
 
 if __name__ == '__main__':
-    tool = Path.home()/'.local/lib/debian-desktop/hdmi-levels'
+    tool = LIB / 'hdmi-levels'
     try:
         os.execv(tool, [tool, *sys.argv[1:]])
     except FileNotFoundError:
