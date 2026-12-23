@@ -1,5 +1,5 @@
 # Day-to-day tasks must never invoke prepare.sh or modify the live session.
-.PHONY: help build test test-desktop verify upgrade rollback versions
+.PHONY: help build test test-desktop verify upgrade rollback versions wallpapers check-wallpapers
 PYTHON := /usr/bin/python3 -B
 # Optional paths to local toolchains or already verified upstream inputs.
 -include .build/local.mk
@@ -12,7 +12,15 @@ help:
 	  'make verify        运行以上全部必测项，不部署到用户目录' \
 	  'make upgrade       验证成功后保存版本，下一次登录使用' \
 	  'make versions      查看已保存的桌面版本和下一次登录的选择' \
-	  'make rollback      回到上一版，可用 VERSION=版本号 或 VERSION=checkout'
+	  'make rollback      回到上一版，可用 VERSION=版本号 或 VERSION=checkout' \
+	  'make wallpapers    按需安装扩展壁纸，优先使用本地历史，缺图时联网' \
+	  'make check-wallpapers  离线校验扩展壁纸，不修改文件'
+
+wallpapers:
+	$(PYTHON) scripts/wallpapers.py
+
+check-wallpapers:
+	$(PYTHON) scripts/wallpapers.py --check
 
 build:
 	$(PYTHON) scripts/build.py build

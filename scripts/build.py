@@ -34,11 +34,11 @@ RUNTIME = ('x11/xinitrc', 'x11/*.sh', 'x11/*.py', 'x11/*.vmoptions',
            'lockscreen/lock.sh', 'lockscreen/background.py', 'wallpapers/set-wallpaper.sh',
            'wallpapers/select-wallpaper.sh', 'wallpapers/live-wallpaper.sh',
            'wallpapers/wallhaven-o5zmwm_1920x1080.png')
-# Extra wallpapers are not consumed by the build or by Xvfb. Sparse and full
-# checkouts must identify the same sources.
+# Tests cover the catalog. Only the default image ships in a desktop release.
 INPUTS = ('Makefile', 'prepare.sh', 'scripts', 'suckless', 'picom', 'x11', 'polybar',
           'fcitx5', 'cava', 'dunst', 'lockscreen', 'tests', 'fontconfig', 'shell', 'neovim',
-          'mihomo', 'wallpapers/*.sh', 'wallpapers/wallhaven-o5zmwm_1920x1080.png')
+          'mihomo', 'wallpapers/*.sh', 'wallpapers/gallery.sha256',
+          'wallpapers/wallhaven-o5zmwm_1920x1080.png')
 
 
 def git(*args):

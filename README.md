@@ -2,7 +2,7 @@
 
 基于 Debian 13、X11 和 dwm 的个人桌面。仓库包含窗口管理器、终端、应用启动器、Lumen 合成器、Polybar 组件和混合 DPI 支持。
 
-[桌面维护](docs/desktop.md) · [快捷键](KEYBINDINGS.md) · [验证流程](.github/workflows/verify.yml)
+[桌面维护](docs/desktop.md) · [快捷键](KEYBINDINGS.md) · [壁纸图库](wallpapers/README.md) · [验证流程](.github/workflows/verify.yml)
 
 ## 开发和验证
 
@@ -18,6 +18,8 @@
 | `make upgrade` | 完整验证当前工作区，成功后保存桌面版本并选为下次登录版本 |
 | `make versions` | 查看下次登录的版本、各版本的前一版及校验状态 |
 | `make rollback` | 校验并选择上一版，无需联网或重新编译 |
+| `make wallpapers` | 按需补齐 132 张扩展壁纸，优先使用本地历史 |
+| `make check-wallpapers` | 离线校验用户图库中的扩展壁纸 |
 
 在一个干净的 Debian 13 环境中，可以先安装开发依赖。这个清单不包含内核和 NVIDIA 驱动。只跑第一组测试时可把 `--ci-packages` 换成 `--test-packages`。
 
@@ -52,13 +54,19 @@ Xvfb 使用软件渲染和模拟设备。真实的 HDMI 链路、驱动色彩输
 
 ```bash
 mkdir -p ~/workspace/personal
-git clone https://github.com/offsetflow/debian-desktop.git ~/workspace/personal/debian-desktop
+git clone --depth 1 --no-tags https://github.com/offsetflow/debian-desktop.git ~/workspace/personal/debian-desktop
 cd ~/workspace/personal/debian-desktop
 ./prepare.sh
 ./scripts/check.sh --desktop
 ```
 
 从 TTY 运行 `startx` 或 `dwm-right` 启动桌面，外屏放在左侧时使用 `dwm-left`。
+
+## 可选壁纸
+
+默认壁纸随代码发布，安装、测试、登录和升级都不会下载扩展图库。上面的浅克隆只取当前版本，完整 Git 历史仍包含原图。已有仓库可直接更新，历史对象会保留。
+
+需要原来的 132 张图片时运行 `make wallpapers`。也可把个人图片放到 `~/.local/share/debian-desktop/wallpapers/`，按 `Alt + Shift + W` 选择。目录遵循 `XDG_DATA_HOME`。详见[壁纸管理与迁移](wallpapers/README.md)。
 
 ## 更新与恢复
 

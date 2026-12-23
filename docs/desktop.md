@@ -130,6 +130,12 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 - 日历、通知中心、音乐和预览卡片在内屏和主屏分别留出 7px、10px。通知中心的正文最多显示两行。Dunst 跟随键盘焦点，按每块屏幕的实际 DPI 缩放字号、图标、卡片和顶栏偏移。当前内屏和 4K 屏的弹窗宽度分别约为 474px 和 636px。
 - 用 `tests/setup_monitors_test.sh`、`tests/display_events_test.sh`、`tests/polybar_helpers_test.sh` 模拟显示器与设备，不操作真实硬件。下面的 `hidpi` 模式还验证空标签、总览标题和弹层。
 
+## 壁纸与图库
+
+每个桌面版本携带一张默认壁纸。按 `Alt + Shift + W` 可同时浏览默认图和用户图库。首次从旧版更新时，在仓库执行一次 `make wallpapers`，会校验并导入扩展壁纸，将原来指向仓库的选择更新到图库。锁屏和显示器重新连接时会读取同一条选择记录。
+
+图库位于 `${XDG_DATA_HOME:-$HOME/.local/share}/debian-desktop/wallpapers/`，由已保存版本共享。升级和回滚都不复制或清理图库。早于图库分离的版本使用旧选择器，在这些会话中可直接运行仓库的 `./wallpapers/select-wallpaper.sh` 访问完整图库。详见[静态和动态壁纸](../wallpapers/README.md)。
+
 ## 版本管理
 
 日常更新用 `make upgrade`，只验证代码用 `make verify`。两个命令都运行完整的默认场景，忽略 `DESKTOP_TESTS` 子集。升级要求 `~/.xinitrc` 已链接到当前仓库的 `x11/xinitrc`。遇到自定义入口时会停止并保留原文件。首次安装步骤见 [README](../README.md#首次安装到实际机器)。

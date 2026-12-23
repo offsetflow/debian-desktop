@@ -8,3 +8,15 @@ logs/
 *.log
 **/dump.rdb
 **/.DS_Store
+
+# Keep the static gallery and video assets in XDG_DATA_HOME.
+*.[pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+*.[mM][oO][vV]
+*.[mM][pP]4
+*.webm
+*.mkv
+!/wallhaven-o5zmwm_1920x1080.png

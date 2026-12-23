@@ -59,6 +59,18 @@ try:
     assert Path(f'/proc/{pid}/exe').resolve() == pinned/'bin/st'
     assert started()
     assert portal.read_text() == expected
+    # After a rollback the still-running release uses the same user's gallery.
+    gallery = Path(os.environ['XDG_DATA_HOME'])/'debian-desktop/wallpapers'
+    gallery.mkdir()
+    image = gallery/'test image.png'
+    image.write_bytes((pinned/build.DESKTOP/'wallpapers/wallhaven-o5zmwm_1920x1080.png').read_bytes())
+    picker = commands/'nsxiv'
+    picker.write_text('#!/bin/sh\ngrep -F "test image.png"\n')
+    picker.chmod(0o755)
+    selection = Path(os.environ['XDG_STATE_HOME'])/'debian-desktop/wallpaper'
+    mod('Shift_L', 'w')
+    until(lambda: selection.is_file() and selection.read_text().strip() == str(image), 5)
+    print('PASS: Alt+Shift+W selects from the user gallery after rollback')
     release.rollback(version)
     assert release.verified(version) == pinned
     print('PASS: login via ~/.xinitrc, rollback, running session pin and reactivation')

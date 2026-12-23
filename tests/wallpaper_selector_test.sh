@@ -15,7 +15,10 @@ state_dir="$tmp_dir/state"
 command_log="$tmp_dir/commands.log"
 selected_wallpaper="$repo_dir/wallpapers/wallhaven-o5zmwm_1920x1080.png"
 mkdir -p "$stub_dir"
-export XDG_RUNTIME_DIR="$tmp_dir/runtime"
+export HOME="$tmp_dir/home" XDG_RUNTIME_DIR="$tmp_dir/runtime" XDG_DATA_HOME="$tmp_dir/user data"
+export DEBIAN_DESKTOP_ROOT="$repo_dir"
+mkdir -p "$HOME/workspace/personal/debian-desktop/wallpapers"
+touch "$HOME/workspace/personal/debian-desktop/wallpapers/not-in-gallery.png"
 
 cat >"$stub_dir/feh" <<'EOF'
 #!/bin/sh
@@ -46,6 +49,8 @@ grep -Fqx 'nsxiv -t -o -i' "$command_log"
 grep -Fqx "feh --no-fehbg --bg-fill $selected_wallpaper" "$command_log"
 grep -Fqx "$selected_wallpaper" "$state_dir/debian-desktop/wallpaper"
 grep -Fqx "$selected_wallpaper" "$tmp_dir/nsxiv-input.log"
+[[ $(wc -l <"$tmp_dir/nsxiv-input.log") -eq 1 ]]
+[[ ! -e "$XDG_DATA_HOME" ]]
 if grep -Fq "$repo_dir/wallpapers/1.sh" "$tmp_dir/nsxiv-input.log"; then
     printf '%s\n' "non-image file was sent to nsxiv" >&2
     exit 1
@@ -58,5 +63,26 @@ XDG_STATE_HOME="$state_dir" \
     "$repo_dir/wallpapers/set-wallpaper.sh"
 
 grep -Fqx "feh --no-fehbg --bg-fill $selected_wallpaper" "$command_log"
+
+# A release reads the shared images, including personal files with spaces.
+gallery="$XDG_DATA_HOME/debian-desktop/wallpapers"
+mkdir -p "$gallery"
+custom="$gallery/我的 壁纸.JPG"
+touch "$custom" "$gallery/image.webp" "$gallery/clip.mp4" "$gallery/source.mov" "$gallery/readme.txt"
+touch "$gallery/"$'bad\nname.png'
+export PATH="$stub_dir:$PATH" COMMAND_LOG="$command_log" XDG_STATE_HOME="$state_dir"
+export NSXIV_INPUT_LOG="$tmp_dir/nsxiv-input.log" SELECTED_WALLPAPER="$custom"
+"$repo_dir/wallpapers/select-wallpaper.sh"
+printf '%s\n' "$selected_wallpaper" "$gallery/image.webp" "$custom" | LC_ALL=C sort | diff -u - "$NSXIV_INPUT_LOG"
+grep -Fqx "$custom" "$state_dir/debian-desktop/wallpaper"
+: >"$command_log"
+"$repo_dir/wallpapers/set-wallpaper.sh"
+grep -Fqx "feh --no-fehbg --bg-fill $custom" "$command_log"
+
+# Cancelling the picker leaves the selection and any active video alone.
+printf 'live\n' >"$state_dir/debian-desktop/wallpaper-mode"
+SELECTED_WALLPAPER='' "$repo_dir/wallpapers/select-wallpaper.sh"
+grep -Fqx live "$state_dir/debian-desktop/wallpaper-mode"
+grep -Fqx "$custom" "$state_dir/debian-desktop/wallpaper"
 
 printf '%s\n' "wallpaper selector tests passed"
