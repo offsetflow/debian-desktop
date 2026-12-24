@@ -18,6 +18,13 @@ UPSTREAM = 'https://github.com/offsetflow/debian-desktop.git'
 CATALOG = ROOT/'wallpapers/gallery.sha256'
 
 
+def gallery_dir():
+    folder = Path(os.getenv('XDG_DATA_HOME') or Path.home()/'.local/share')/'debian-desktop/wallpapers'
+    if not folder.is_absolute():
+        raise ValueError('XDG_DATA_HOME 必须是绝对路径')
+    return folder
+
+
 def catalog(path):
     items = {}
     for line in path.read_text().splitlines():
@@ -121,9 +128,7 @@ def main():
     options.add_argument('--check', action='store_true', help='仅校验用户图库，离线只读')
     options.add_argument('--offline', action='store_true', help='仅使用本地 Git 中已有的原图')
     args = parser.parse_args()
-    folder = Path(os.getenv('XDG_DATA_HOME') or Path.home()/'.local/share')/'debian-desktop/wallpapers'
-    if not folder.is_absolute():
-        raise ValueError('XDG_DATA_HOME 必须是绝对路径')
+    folder = gallery_dir()
     items = catalog(CATALOG)
     missing = {}
     for name, digest in items.items():

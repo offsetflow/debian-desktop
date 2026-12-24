@@ -3,12 +3,21 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
+from functools import partial
 
 from input import active, combo, mod, move, prop, root, until, wait, windows
 
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
 assert os.environ['MONITOR'] == 'right'
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
+import doctor
+
+# Xvfb exposes one connector for both simulated physical monitors.
+screens = [doctor.x11.monitors.Output('left', False, 1920, 1080),
+           doctor.x11.monitors.Output('right', True, 3840, 2160, 1920)]
+read = partial(doctor.query, env=os.environ)
 launcher = home/'.local/bin/google-chrome'
 launcher.symlink_to(Path(__file__).resolve().parents[2]/'x11/app-scale.py')
 outer = (1920, 60, 3840, 2100)
@@ -34,6 +43,8 @@ def expect(geometry, kind):
     assert settled(), (window(), geometry)
     info = subprocess.check_output(['xwininfo','-id',window()[0]], text=True)
     assert re.search(r'Border width:\s*0\b', info), info
+    result = doctor.x11.chrome(read, prop(None, '_NET_CLIENT_LIST'), screens)
+    assert result[0] == ('SKIP' if kind == 4 else 'OK'), result
 
 
 def focus():

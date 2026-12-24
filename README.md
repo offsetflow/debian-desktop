@@ -11,6 +11,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `make help` | 查看日常开发命令 |
+| `make doctor` | [只读诊断](docs/desktop.md#只读诊断)当前会话、下次登录版本、显示器、代理和壁纸，支持 SSH 和 `JSON=1` |
 | `make test` | 运行脚本、原生组件、设备模拟及策略测试，包含 C 编译和独立 Xvfb 检查 |
 | `make build` | 在临时 HOME 中调用现有构建脚本，全部成功后更新 `.build/prefix/` 和清单 |
 | `make test-desktop` | 核对源码和构建产物，启动隔离桌面并执行关键场景 |

@@ -12,6 +12,7 @@ assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 1280
 assert os.environ['LAB_DETAILS'] == 'release' and not (home/'.xinitrc').exists()
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
 import build
+import doctor
 import release
 
 # Only emulate the laptop connector. All executable files in the stored
@@ -53,6 +54,13 @@ try:
     # in that same session must continue to use the original physical prefix.
     release.rollback(None)
     assert release.selected() == release.CHECKOUT
+    # An SSH shell need not inherit DISPLAY. It should still identify this
+    # HOME's live version without changing the next login or touching other X servers.
+    report = doctor.Report()
+    report.desktop(list(doctor.processes()), None)
+    assert version in report['session']['detail'], report
+    assert report['dwm']['status'] == report['panels']['status'] == 'OK', report
+    assert report['startup']['status'] == 'SKIP' and release.selected() == release.CHECKOUT
     mod('Shift_L', 'Return')
     until(lambda: windows('st'), 5)
     pid = int(prop(windows('st')[0][0], '_NET_WM_PID').split()[-1])

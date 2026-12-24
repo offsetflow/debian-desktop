@@ -22,8 +22,15 @@ class Output:
 
 
 def parse(text):
+    return parse_with_rates(text)[0]
+
+
+def parse_with_rates(text):
     """Keep mode IDs scoped to an output. An ID is valid only for this X server."""
     outputs = {}
+    # display-events serializes every Output field for its hotplug signature.
+    # Keep the human-readable clocks separate from that stable state.
+    rates = {}
     current = None
     mode = None
     for line in text.splitlines():
@@ -44,13 +51,17 @@ def parse(text):
         elif current is not None:
             match = re.match(r'^\s+([^\s]+) \((0x[0-9a-fA-F]+)\)', line)
             if match:
-                mode = match[2] if match[1] == '3840x2160' and 'Interlace' not in line else None
+                mode = match[2]
+                progressive_4k = match[1] == '3840x2160' and 'Interlace' not in line
                 current.uhd |= match[1] == '3840x2160'
             elif mode and line.lstrip().startswith('v:'):
-                if re.search(r'\bclock\s+59\.94Hz\s*$', line):
+                rate = re.search(r'\bclock\s+(\d+(?:\.\d+)?)Hz\s*$', line)
+                if rate and mode == current.active:
+                    rates[current.name] = rate[1]
+                if progressive_4k and rate and rate[1] == '59.94':
                     current.safe = mode
                 mode = None
-    return outputs
+    return outputs, rates
 
 
 def snapshot(probe=False):
