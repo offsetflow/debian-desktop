@@ -9,7 +9,7 @@ export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_STATE_HOME="$tmp/state"
 export DISPLAY=:lumen-fixture PATH="$tmp/bin:$PATH" LOG="$tmp/actions"
 mkdir -p "$tmp/.local/lib/debian-desktop" "$tmp/bin" "$tmp/x11" "$tmp/lockscreen" "$tmp/polybar/widgets" "$tmp/wallpapers"
 cp "$repo"/polybar/widgets/instances.py "$tmp/polybar/widgets/"
-cp "$repo"/x11/display-events.py "$repo"/x11/monitors.py "$tmp/x11/"
+cp "$repo"/x11/display-events.py "$repo"/x11/monitors.py "$repo"/x11/kvm.py "$tmp/x11/"
 for f in lockscreen/lock.sh polybar/launch.sh wallpapers/set-wallpaper.sh; do
     printf '#!/bin/sh\necho "%s" >>"$LOG"\n' "$f" >"$tmp/$f"
     chmod +x "$tmp/$f"

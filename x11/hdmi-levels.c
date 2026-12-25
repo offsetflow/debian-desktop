@@ -87,6 +87,12 @@ static int safe_mode(const XRRCrtcInfo *crtc, const XRRModeInfo *m)
         crtc->mode != m->id || m->width != 3840 || m->height != 2160 ||
         (m->modeFlags & (RR_Interlace | RR_DoubleScan)) || !m->hTotal || !m->vTotal)
         return 0;
+    /* The KVM profile uses CTA VIC 97. adjust() still requires the actual
+     * limited-range 4:2:0 signal before applying the highlight curve. */
+    if (m->dotClock == 594000000)
+        return m->hSyncStart == 4016 && m->hSyncEnd == 4104 && m->hTotal == 4400 &&
+               m->vSyncStart == 2168 && m->vSyncEnd == 2178 && m->vTotal == 2250 &&
+               (m->modeFlags & RR_HSyncPositive) && (m->modeFlags & RR_VSyncPositive);
     return lround(100.0 * m->dotClock / m->hTotal / m->vTotal) == 5994;
 }
 

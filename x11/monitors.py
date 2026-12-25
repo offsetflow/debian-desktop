@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 
+import kvm
+
 
 @dataclass
 class Output:
@@ -61,6 +63,11 @@ def parse_with_rates(text):
                 if progressive_4k and rate and rate[1] == '59.94':
                     current.safe = mode
                 mode = None
+    # Prefer the verified override regardless of RandR's mode order. Keep
+    # the existing 59.94 Hz fallback for every other EDID and timing.
+    hdmi = outputs.get('HDMI-0')
+    if hdmi and hdmi.connected:
+        hdmi.safe = kvm.tested_mode(text) or hdmi.safe
     return outputs, rates
 
 
@@ -88,7 +95,7 @@ def layout(outputs, side, fallback=False):
             args += ['--output', external.name, '--off']
         return args
 
-    # VX2479 advertises 60.00 as preferred. Never let --auto or nearest-rate
+    # VX2479 advertises an unsafe RGB mode. Never let --auto or nearest-rate
     # matching select it, even before the driver's mode list is complete.
     r7000 = internal.name == 'DP-2' and internal.width in (0, 1920)
     guarded = external.name == 'HDMI-0' or (external.name.startswith('HDMI-') and external.uhd)
@@ -112,7 +119,7 @@ def layout(outputs, side, fallback=False):
 
 def configure(side):
     """Re-probe only during a bounded recovery. Never trust a successful exit alone."""
-    problem = '4K 59.94Hz unavailable'
+    problem = 'verified 4K timing unavailable'
     for attempt in range(4):
         fallback = attempt == 3
         if attempt and not fallback:

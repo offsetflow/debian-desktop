@@ -52,12 +52,21 @@ make doctor JSON=1
 
 ## 4K 外屏和 1080p 内屏
 
-- 这台 R7000 与 VX2479-4K-HD 通过 HDMI 连接时，已确认稳定的模式为 **3840×2160、59.94Hz**。驱动首选的 60.00Hz 在这组设备上出现过黑屏。`x11/setup-monitors.sh` 调用 `x11/monitors.py`，从当次 RandR 结果查找 4K 59.94Hz 的模式 ID，应用后核对输出和坐标。不要把当前 ID 写死，也不要在这台机器的 HDMI-0 上使用 `--auto`。连续三次无法取得安全布局时优先保留可用内屏。
+- R7000 通过胜为 DHK1202G 接优派 VX2479-4K-HD 时，RGB 60 Hz 曾持续黑屏。启用下方专用配置后，外屏以 **3840×2160、60.000 Hz、YCbCr 4:2:0 有限范围** 工作。内屏保持 1920×1080。4:2:0 会降低彩色细线和文字边缘的色彩分辨率。
+- 登录和热插拔共用 `x11/monitors.py`。只有 HDMI-0 的 EDID 与实测配置匹配、时序为 594 MHz / 4400 / 2250 且同步参数一致，才选用对应的 60 Hz 模式。其他情况下仍选 4K 59.94 Hz。每次读取当次 RandR 模式 ID 并核对输出和坐标。不要写死 ID 或在 HDMI-0 上用 `--auto`。连续三次无法取得安全布局时保留内屏。
 - `x11/display-events.py` 在登录时记录当前布局，随后由 `desktop-randr --watch` 接管同一个进程和会话锁。它直接订阅 XCB RandR 输出事件，空闲时阻塞等待。最后一次通知后等待 450 毫秒，再启动一次 Python 处理器，按实际变化更新布局、顶栏、静态壁纸和锁屏缓存。拔掉外屏后内屏回到原点。模式列表晚到时可由同一接口的后续 RandR 事件恢复，异常见 `~/.cache/debian-desktop/displays.log`。
 - `xrandr --current` 中星号标识实际刷新率。右侧 4K 和左侧 1080p 在顶部对齐，合计画布为 5760×2160。主屏保留原生像素，不做全屏插值。
-- 登录或显示器重连后，`polybar/launch.sh` 调用 `hdmi-levels apply`。仅当 HDMI-0 是独占输出的 VX2479-4K-HD、使用 4K 59.94 Hz 且 NVIDIA 实际输出 YCbCr 4:2:0 有限范围时，才加载已验证的高亮曲线。它让浅色底纹与纯白分开，不改显示模式或硬件背光。通过 NV-CONTROL 按 RandR 输出 ID 核对实际信号。EDID 校验失败、信号未知、输出共用 CRTC 或已有自定义曲线时保留原值。只有确认切换到 RGB 时才自动还原本程序应用的曲线。
+- 登录或显示器重连后，`polybar/launch.sh` 调用 `hdmi-levels apply`。仅当 HDMI-0 是独占输出的 VX2479-4K-HD、使用上述 4K 60 Hz 时序或 4K 59.94 Hz，且 NVIDIA 实际输出 YCbCr 4:2:0 有限范围时，才加载已验证的高亮曲线。它让浅色底纹与纯白分开，不改显示模式或硬件背光。通过 NV-CONTROL 按 RandR 输出 ID 核对实际信号。EDID 校验失败、信号未知、输出共用 CRTC 或已有自定义曲线时保留原值。只有确认切换到 RGB 时才自动还原本程序应用的曲线。
 - 这台外屏的顶栏 100% 对应校正后的最高亮度，`xrandr` 读到约 0.93。滚轮每次调节 5 个百分点，保留中性灰。直接用 `xrandr --brightness` 会覆盖曲线，曾导致外屏发绿。在仓库根目录执行 `/usr/bin/python3 -B x11/hdmi_levels.py reset` 可临时还原，执行 `/usr/bin/python3 -B x11/hdmi_levels.py apply` 可重新启用。通过 `polybar/launch.sh` 启动时也会按输出条件自动检查。手动修改后可单击亮度图标刷新读数。
 - 内屏与 4K 屏的终端字号分别是 16px 和 32px，正常平铺蓝框分别为 3px 和 5px，间距为 5px 和 8px，顶栏总高为 40px 和 60px。st 读取 dwm 的工作区域，跨屏时保留用户的相对缩放。dmenu 跟随启动屏幕，宽度分别为 680px 和 1360px。锁屏使用仓库补丁 `lockscreen/per-monitor.patch` 分屏绘制日期、时间和指示环，安装脚本在临时目录内应用补丁，不修改认证逻辑。
+
+### R7000 的 KVM 启动方式
+
+已启用时，在文字终端照常执行 `startx`。**换屏、换接线或外屏异常时，先退出图形会话，再用 `startx -- -nolisten tcp`**。这个命令只在本次启动跳过用户的 `.xserverrc`，由系统读取真实 EDID。指定 `CustomEDID` 后 Xorg 无法据此判断实际接了哪台屏幕。
+
+重新安装时先执行 `make upgrade`，再在原接线的 59.94 Hz 桌面终端运行 `./x11/kvm_xserver.py --install`。也可在文字终端给 `--install` 传入本机已验证的 `display.bin` 路径。脚本检查机型、驱动、版本和 EDID，在 `~/.local/share/debian-desktop/kvm/` 中保存私有副本，将 `~/.xserverrc` 链接到仓库入口。已有的其他入口会保留。只对本用户下次登录生效，不写硬件或系统配置。回滚到不含该入口的版本、配置缺失或校验不通过时使用原始启动参数。
+
+进入桌面后可用 `make doctor` 检查布局、顶栏和校色，用 `nvidia-settings -t -q '[dpy:HDMI-0]/RefreshRate3'` 查看三位小数的刷新率。驱动读数还需与屏幕实际画面核对。
 
 ### 缩放规则与自动登记
 
