@@ -23,6 +23,8 @@ fi
    $LAB_DISPLAY == 1 && $DBUS_SESSION_BUS_ADDRESS == unix:path=/tmp/dbus-* ]]
 unset WAYLAND_DISPLAY XSS_SLEEP_LOCK_FD PULSE_SERVER PIPEWIRE_REMOTE
 export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa LP_NUM_THREADS=5
+# The compositor can still be compiling shaders as this disposable HOME is removed.
+export MESA_SHADER_CACHE_DISABLE=true
 export GDK_BACKEND=x11 NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory GTK_USE_PORTAL=0
 export PYTHONDONTWRITEBYTECODE=1 GTK_IM_MODULE=gtk-im-context-simple LAB_DETAILS="$mode"
 umask 077

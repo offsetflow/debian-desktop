@@ -100,6 +100,47 @@ class Doctor(unittest.TestCase):
             self.assertEqual(doctor.startup(procs, self.wm, [bar], [watcher])[0], 'SKIP')
             self.assertEqual(doctor.startup([], self.wm, [bar], [watcher])[0], 'SKIP')
 
+    def test_panels_require_a_live_primary_widget(self):
+        outputs = list(x11.monitors.parse(DUAL).values())
+        bars = [Process(pid, 1, 100, 'polybar', Path('/usr/bin/polybar'), ':0') for pid in (10, 11)]
+        widget = self.home/'12'
+        widget.mkdir()
+        (widget/'exe').symlink_to(Path('/usr/bin/python3').resolve())
+        files = {
+            'stat': b'12 (python3) S 11',
+            'cmdline': b'/usr/bin/python3\0-B\0'+os.fsencode(ROOT/'polybar/widgets/details.py')+b'\0',
+            'environ': b'DISPLAY=:0\0MONITOR=HDMI-0\0',
+        }
+        for name, value in files.items():
+            (widget/name).write_bytes(value)
+
+        def check(pid='12'):
+            read = Mock(side_effect=['_NET_WM_PID(CARDINAL) = 10\n_DWM_LUMEN_DETAILS:  not found.',
+                                     '_NET_WM_PID(CARDINAL) = 11\n_DWM_LUMEN_DETAILS(CARDINAL) = '+pid])
+            return x11.panels(read, outputs, bars, proc=self.home)[0]
+
+        self.assertEqual(check(), 'OK')
+        for pid in ('', '0', '-1', '4294967295', '12, 13', '13'):
+            with self.subTest(pid=pid):
+                self.assertEqual(check(pid), 'WARN')
+        for name, invalid in (
+                ('stat', b'12 (python3) Z 11'),
+                ('stat', b'12 (python3) T 11'),
+                ('stat', b'12 (python3) S 10'),
+                ('cmdline', b'/usr/bin/python3\0-B\0/other/polybar/widgets/details.py\0'),
+                ('environ', b'DISPLAY=:1\0MONITOR=HDMI-0\0'),
+                ('environ', b'DISPLAY=:0\0MONITOR=DP-2\0')):
+            with self.subTest(name=name, invalid=invalid):
+                (widget/name).write_bytes(invalid)
+                self.assertEqual(check(), 'WARN')
+                (widget/name).write_bytes(files[name])
+        with patch.object(os, 'getuid', return_value=widget.stat().st_uid+1):
+            self.assertEqual(check(), 'WARN')
+        # Polybar falls back to a single bar when RandR has no explicit primary.
+        outputs[1].primary = False
+        self.assertEqual(check(), 'OK')
+        self.assertEqual(check('0'), 'WARN')
+
     def test_proxy_is_loopback_listener_only(self):
         table = self.home/'tcp'
         for address, state, expected in [('0100007F', '0A', 'OK'), ('00000000', '0A', 'OK'),

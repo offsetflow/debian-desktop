@@ -1,5 +1,7 @@
 """Read-only X11 observations for doctor. Never apply the proposed RandR layout."""
 from collections import Counter
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -66,20 +68,54 @@ def calibration(query, lib, active):
     return 'WARN', '无法确认校正曲线，请核对屏幕模式和信号类型'
 
 
-def panels(query, active, bars):
-    pids = {p.pid for p in bars}
+def _pid(props, atom):
+    match = re.search(r'^'+atom+r'\(CARDINAL\) = ([1-9][0-9]{0,9})$', props, re.M)
+    return int(match[1]) if match else None
+
+
+def _running_widget(task, bar, monitor, desktop):
+    # The property lives on Polybar's window, so it can outlive a crashed
+    # widget. Only inspect the reported PID, never unrelated Python sessions.
+    try:
+        if task.stat().st_uid != os.getuid():
+            return False
+        stat = (task/'stat').read_bytes().rsplit(b')', 1)[1].split()
+        if stat[0] in (b'Z', b'X', b'T', b't') or int(stat[1]) != bar.pid:
+            return False
+        if (task/'exe').readlink() != Path('/usr/bin/python3').resolve():
+            return False
+        argv = (task/'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
+        if argv != [b'/usr/bin/python3', b'-B', os.fsencode(desktop/'polybar/widgets/details.py')]:
+            return False
+        env = (task/'environ').read_bytes().split(b'\0')
+        return os.fsencode('DISPLAY='+bar.display) in env and os.fsencode('MONITOR='+monitor) in env
+    except (OSError, IndexError, ValueError):
+        return False  # The process may disappear during the check.
+
+
+def panels(query, active, bars, desktop=build.ROOT, proc=Path('/proc')):
+    by_pid = {p.pid: p for p in bars}
     verified = set()
+    widgets = 0
     for o in active:
         try:
             props = query('xprop', '-name', 'polybar-main_'+o.name, '_NET_WM_PID', '_DWM_LUMEN_DETAILS')
         except subprocess.CalledProcessError:
             continue
-        match = re.search(r'_NET_WM_PID\(CARDINAL\) = (\d+)', props)
-        if match and int(match[1]) in pids:
-            if not o.primary or '_DWM_LUMEN_DETAILS(CARDINAL) = ' in props:
-                verified.add(int(match[1]))
-    if len(verified) != len(active) or verified != pids:
-        return 'WARN', f'确认 {len(verified)}/{len(active)} 块屏幕，请检查顶栏和主屏组件'
+        bar = by_pid.get(_pid(props, '_NET_WM_PID'))
+        if not bar:
+            continue
+        verified.add(bar.pid)
+        pid = _pid(props, '_DWM_LUMEN_DETAILS')
+        if o.primary or pid:
+            if not pid or not _running_widget(proc/str(pid), bar, o.name, desktop):
+                return 'WARN', f'{o.name} 顶栏组件未运行或归属不匹配，请检查 details.log'
+            widgets += 1
+    if len(verified) != len(active) or verified != by_pid.keys():
+        return 'WARN', f'确认 {len(verified)}/{len(active)} 块屏幕，请检查顶栏进程'
+    # launch.sh chooses one bar even when RandR has no explicit primary.
+    if widgets != 1:
+        return 'WARN', f'检测到 {widgets} 个主屏组件，应为 1 个'
     return 'OK', f'{len(verified)} 块屏幕的顶栏已就绪'
 
 

@@ -229,7 +229,8 @@ class Report(dict):
         if active:
             self.check('scale', '缩放策略', x11.scaling, read, prefix/build.LIB, active)
             self.check('hdmi', 'HDMI 校色', x11.calibration, read, prefix/build.LIB, active)
-            self.check('panels', 'Polybar', x11.panels, read, active, bars)
+            desktop = build.ROOT if name == release.CHECKOUT else prefix/build.DESKTOP
+            self.check('panels', 'Polybar', x11.panels, read, active, bars, desktop)
             self.check('chrome', 'Chrome', x11.chrome, read, root, active)
 
     def collect(self):
