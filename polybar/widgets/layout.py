@@ -1,5 +1,6 @@
 """Shared geometry and primary Polybar label metrics."""
 import os
+import re
 from typing import NamedTuple
 
 
@@ -15,6 +16,15 @@ class Box(NamedTuple):
     @property
     def center(self):
         return self.x + self.w // 2, self.y + self.h // 2
+
+
+def outputs():
+    # Use Polybar's own snapshot, including virtual RandR monitors. A topology
+    # change restarts the bars and supplies a fresh snapshot.
+    for line in os.getenv('LUMEN_MONITORS', '').splitlines():
+        m = re.match(r'^(.*?):\s*(\d+)x(\d+)([+-]\d+)([+-]\d+)', line)
+        if m:
+            yield m[1], Box(int(m[4]), int(m[5]), int(m[2]), int(m[3]))
 
 
 def popup_top(y, scale, bar_height=None):

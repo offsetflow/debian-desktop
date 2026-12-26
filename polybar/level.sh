@@ -25,12 +25,23 @@ else
     "$control" "$action"
     status=$("$control" get) || exit 0
 fi
+event=$kind
 case "$status" in
-    *muted*) label=静音; value=0 ;;
+    *muted*) label=静音; value=0; event=muted ;;
     *%) value=${status##* }; value=${value%\%} ;;
     *) exit 0 ;;
 esac
 case "$value" in ''|*[!0-9]*) exit 0;; esac
+# Send the verified value to the primary panel for this X session. The
+# monitor is the originating bar, even if the pointer has moved since then.
+display=${DISPLAY:-}
+display=${display##*:}
+if busctl --user --auto-start=no --timeout=350ms call \
+    "org.lumen.Levels.d${display%%.*}" /org/lumen/Levels org.lumen.Levels Show \
+    ssu "${MONITOR:-}" "$event" "$value" >/dev/null 2>&1; then
+    exit 0
+fi
+# Preserve feedback if the panel or compositor is unavailable.
 level=$value
 [ "$level" -le 100 ] || level=100
 dunstify -a LumenControl -u normal -t 1100 \

@@ -37,6 +37,11 @@ class Levels(unittest.TestCase):
         output = subprocess.check_output([self.test], text=True)
         self.assertEqual(output.splitlines(), ['☀ 95%', '☀ 95%'])
 
+    def test_direct_rgb_round_trip_and_guards(self):
+        levels = [100, 100, *range(95, 39, -5), 40, *range(45, 101, 5), 95]
+        output = subprocess.check_output([self.test, 'rgb'], text=True)
+        self.assertEqual(output.splitlines(), [f'☀ {n}%' for n in levels] * 2)
+
     def test_every_supported_percentage_matches_original(self):
         for size in (256, 1024):
             for percent in [0, *range(40, 101)]:

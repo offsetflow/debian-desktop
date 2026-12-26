@@ -13,8 +13,6 @@ fail() {
 
 grep -Eq '^[[:space:]]*pseudo-transparency[[:space:]]*=[[:space:]]*false[[:space:]]*$' "$polybar_config" \
     || fail "Polybar must use real ARGB transparency"
-grep -Eq '^[[:space:]]*active[[:space:]]*=[[:space:]]*#340A84FF[[:space:]]*$' "$polybar_config" \
-    || fail "active label must use a translucent blue overlay"
 grep -Eq '^[[:space:]]*border-top-size[[:space:]]*=[[:space:]]*0[[:space:]]*$' "$polybar_config" \
     || fail "Polybar must not leave an inset above the status bar"
 grep -Fq 'border-bottom-size = ${env:BAR_BORDER_BOTTOM_SIZE:4px}' "$polybar_config" \
@@ -22,8 +20,11 @@ grep -Fq 'border-bottom-size = ${env:BAR_BORDER_BOTTOM_SIZE:4px}' "$polybar_conf
 
 grep -Eq '^[[:space:]]*label-active[[:space:]]*=[[:space:]]*%name%[[:space:]]*$' "$polybar_config" \
     || fail "active label must be one plain rectangular layer"
-grep -Fq 'label-active-background = ${colors.active}' "$polybar_config" \
-    || fail "active label background must be drawn directly by Polybar"
+if grep -Eq '^[[:space:]]*label-active-background[[:space:]]*=' "$polybar_config"; then
+    fail "a second static selection would jump ahead of the moving background"
+fi
+grep -Fq 'label-active-underline = ${colors.accent}' "$polybar_config" \
+    || fail "the native selection must remain measurable for previews and motion"
 grep -Eq '^[[:space:]]*label-active-padding[[:space:]]*=[[:space:]]*1[[:space:]]*$' "$polybar_config" \
     || fail "active label must keep compact horizontal padding"
 grep -Eq '^[[:space:]]*urgent-background[[:space:]]*=[[:space:]]*#35e35d6a[[:space:]]*$' "$polybar_config" \

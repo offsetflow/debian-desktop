@@ -3,6 +3,7 @@ set -eu
 
 repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 brightness="$repo_root/polybar/brightness.sh"
+level="$repo_root/polybar/level.sh"
 input_method="$repo_root/polybar/input-method.sh"
 power_menu="$repo_root/polybar/power-menu.sh"
 
@@ -11,7 +12,7 @@ fail() {
     exit 1
 }
 
-for script in "$brightness" "$input_method" "$power_menu"; do
+for script in "$brightness" "$level" "$input_method" "$power_menu"; do
     [ -x "$script" ] || fail "missing executable helper: $script"
     sh -n "$script" || fail "invalid shell syntax: $script"
 done
@@ -87,6 +88,37 @@ audio() {
 : >"$log"
 for action in up down toggle; do audio '' "$action"; done
 [ "$(cat "$log")" = "$(printf '%s\n' '--increase 5' '--decrease 5' '--toggle-mute')" ] || fail "changed volume actions"
+
+cat >"$tmpdir/busctl" <<'FAKE_BUS'
+#!/bin/sh
+echo "busctl $*" >>"$ACTION_LOG"
+exit "${BUS_RESULT:-0}"
+FAKE_BUS
+cat >"$tmpdir/dunstify" <<'FAKE_NOTIFY'
+#!/bin/sh
+echo "dunstify $*" >>"$ACTION_LOG"
+FAKE_NOTIFY
+chmod +x "$tmpdir/busctl" "$tmpdir/dunstify"
+levels() {
+    env -u XRANDR_BIN HOME="$tmpdir" DEBIAN_DESKTOP_PREFIX="$tmpdir/.local" PATH="$tmpdir:$PATH" \
+        MONITOR=HDMI-0 DISPLAY=:123.0 ACTION_LOG="$log" VOLUME="$1" RESULT="$2" BUS_RESULT="$3" \
+        "$level" "$4" "$5"
+}
+: >"$log"
+[ "$(levels '64%' 0 0 audio get)" = "  64%" ] || fail "initial volume label"
+[ "$(levels '' 0 0 brightness get)" = "☀ 95%" ] || fail "initial brightness label"
+levels '' 1 0 brightness up >/dev/null
+[ ! -s "$log" ] || fail "reads and failed HDMI changes must not display an OSD"
+[ "$(levels '' 0 0 brightness down)" = "☀ 95%" ] || fail "preserve native label"
+levels muted 0 0 audio toggle
+levels '125%' 0 0 audio up
+for event in 'brightness 95' 'muted 0' 'audio 125'; do
+    grep -Fq "org.lumen.Levels.d123 /org/lumen/Levels org.lumen.Levels Show ssu HDMI-0 $event" "$log" \
+        || fail "wrong OSD destination or payload: $event"
+done
+! grep -q dunstify "$log" || fail "a successful capsule must not duplicate a notification"
+levels '125%' 0 1 audio up
+grep -Eq 'dunstify .*lumen-audio .*int:value:100 .*125%' "$log" || fail "missing fallback OSD"
 
 cat >"$tmpdir/fcitx5-remote" <<'FAKE_FCITX'
 #!/bin/sh

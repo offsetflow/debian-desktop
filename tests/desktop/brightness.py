@@ -1,7 +1,7 @@
 """Private Xvfb and stub brightness providers only."""
 import os
 from pathlib import Path
-from input import Gdk, click, out, root, until, wait
+from input import Gdk, click, out, root, until, wait, windows
 
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
@@ -21,6 +21,7 @@ for name in ('left','right'):
     assert events(name) == ['get'], (name, events(name))
     panel(name).savev(str(out/f'{name}-before.png'), 'png', [], [])
 print('PASS: one initial brightness read per monitor, no repeated reads while idle')
+assert not windows('LumenLevel')
 
 for side, edge in (('left', 1920), ('right', 5760)):
     # The fixture's cyan EN label immediately precedes the brightness control.
@@ -36,11 +37,17 @@ for side, edge in (('left', 1920), ('right', 5760)):
     click(x, y, 4)
     until(lambda: events(side) == ['get','up','get'])
     assert (home/f'light-{side}').read_text().strip() == '85'
+    # Both bars reuse one click-through popup at the originating monitor's DPI.
+    box = (810, 942, 300, 52) if side == 'left' else (3615, 1909, 450, 78)
+    until(lambda: any(w[3:] == box for w in windows('LumenLevel')))
+    popup, = windows('LumenLevel')
     wait(.25)
     panel(side).savev(str(out/f'{side}-up.png'), 'png', [], [])
+    Gdk.pixbuf_get_from_window(root, *box).savev(str(out/f'{side}-capsule.png'), 'png', [], [])
     click(x, y, 5)
     until(lambda: events(side)[-2:] == ['down','get'])
     assert (home/f'light-{side}').read_text().strip() == '80'
+    assert windows('LumenLevel') == [popup]
     click(x, y, 1)
     until(lambda: events(side) == ['get','up','get','down','get','get'])
     assert events(other) == before

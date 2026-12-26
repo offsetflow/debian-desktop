@@ -7,6 +7,7 @@ export FONTCONFIG_FILE="$DESKTOP_BAR/fonts/meter.conf"
 export BAR_LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/polybar"
 mkdir -p "$BAR_LOG_DIR"
 monitors=$(polybar --list-monitors)
+export LUMEN_MONITORS="$monitors"
 primary=$(printf '%s\n' "$monitors" | awk '/\(primary\)/ {sub(/:.*/, "", $1); print $1; exit}')
 if [ -z "$primary" ]; then
     primary=$(printf '%s\n' "$monitors" | sed -n '1s/:.*//p')

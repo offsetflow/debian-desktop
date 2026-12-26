@@ -11,10 +11,12 @@ from gi.repository import Gio, GLib
 from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
 from instances import panels
+from levels import Levels
 from music import Player
 from pointer_rings import Crossings
 from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
+from selection import Selection
 from volume import Volume
 
 NOTE = '  %{F#8dccff}%{F-}  '
@@ -36,6 +38,7 @@ class Desktop(Spectrum):
         self.panel = None
         self.crossings = None
         self.volume = None
+        self.levels = self.selection = None
         self.dirty = None
         self.tries = 0
         self.clients = set()
@@ -58,6 +61,8 @@ class Desktop(Spectrum):
             if not self.panel.lib.panel_grab():
                 raise RuntimeError('Alt+Shift+Button1 is already reserved')
             self.crossings = Crossings(self.panel.lib, lambda: self.blocked or self.drag.source)
+            self.levels = Levels(self.bus, lambda: bool(self.blocked))
+            self.selection = Selection(self.panel)
             GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
                               GLib.IO_IN|GLib.IO_ERR|GLib.IO_HUP,self.receive)
             self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
@@ -178,17 +183,27 @@ class Desktop(Spectrum):
                 self.peek.spans = {}
         elif kind=='F':
             self.refresh_layout()
+            self.selection.schedule()
         elif kind=='M':
             name = self.panel.wm_class(e.win)
+            if name in ('lumenlevel', 'lumenselection'):
+                return
+            if name == 'polybar':
+                self.selection.bars.add(e.win)
+                self.selection.schedule()
             if name == 'lumenpointer':
                 self.crossings.mapped(e.win)
                 return
             if name in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
                 self.blocked.add(e.win)
+                self.levels.dismiss()
                 self.crossings.reset()
                 self.dismiss()
             self.schedule()
         elif kind=='U':
+            if e.win in self.selection.bars:
+                self.selection.bars.discard(e.win)
+                self.selection.schedule()
             if e.win in self.blocked:
                 self.blocked.discard(e.win)
                 self.crossings.reset()
@@ -196,6 +211,9 @@ class Desktop(Spectrum):
                 self.drag.cancel()
             if e.win in self.clients:
                 self.schedule()
+        elif kind=='W':
+            self.selection.schedule()
+            self.schedule()
         elif kind=='R' or (kind=='C' and e.win in self.clients):
             self.schedule()
 
@@ -223,6 +241,10 @@ class Desktop(Spectrum):
         try:
             super().run()
         finally:
+            if self.levels:
+                self.levels.close()
+            if self.selection:
+                self.selection.close()
             if self.crossings:
                 self.crossings.close()
             if self.volume:

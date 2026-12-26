@@ -146,9 +146,10 @@ class Panel:
                     view[row.win] = box
         return current,views
 
-    def underline(self):
+    def underline(self, bar=None, bounds=None):
+        rect = bounds or self.bounds
         span = (ct.c_int*2)()
-        if self.lib.panel_underline(self.bounds.w//2,self.bounds.h-round(4*self.scale)-1,span):
+        if self.lib.panel_underline(bar or self.bar, rect.w//2, rect.h-round(rect.h/10)-1, span):
             return tuple(span)
         return None
 

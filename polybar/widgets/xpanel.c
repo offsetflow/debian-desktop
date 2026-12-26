@@ -190,7 +190,7 @@ int panel_next(Event *event) {
                 kind = 'P';
             } else if (p->atom == atoms[CLIENTS] || p->atom == atoms[NAMES] ||
                        p->atom == atoms[CURRENT] || p->atom == atoms[VIEWPORT]) {
-                kind = 'R';
+                kind = p->atom == atoms[CLIENTS] ? 'R' : 'W';
             } else if (p->atom == atoms[FLOAT_BARS]) kind = 'F';
             else if (p->atom == atoms[WM_CHECK]) kind = 'Q';
         } else if (t == XCB_MAP_NOTIFY || t == XCB_UNMAP_NOTIFY ||
@@ -232,10 +232,10 @@ void panel_switch(uint32_t desktop) {
 }
 
 /* Read one row of the panel itself, not the desktop underneath it. */
-int panel_underline(int width, int y, int *span) {
+int panel_underline(uint32_t target, int width, int y, int *span) {
     if (width < 1 || width > 16384 || y < 0) return 0;
     xcb_get_image_reply_t *img = xcb_get_image_reply(c, xcb_get_image(c,
-        XCB_IMAGE_FORMAT_Z_PIXMAP, bar, 0, y, width, 1, UINT32_MAX), NULL);
+        XCB_IMAGE_FORMAT_Z_PIXMAP, target, 0, y, width, 1, UINT32_MAX), NULL);
     if (!img) return 0;
     int found = 0;
     if (xcb_get_image_data_length(img) >= width*4) {

@@ -14,6 +14,7 @@
 enum Action { GET, UP, DOWN, APPLY, RESET };
 enum Signal { UNKNOWN, RGB, LIMITED_420, OTHER };
 enum Result { OK, FAILED, USAGE, DIFFERENT };
+enum Timing { UNSUPPORTED, LEGACY, DIRECT };
 
 static enum Signal signal_type(Display *d, RROutput output)
 {
@@ -41,7 +42,8 @@ static enum Signal signal_type(Display *d, RROutput output)
             if (space == NV_CTRL_CURRENT_COLOR_SPACE_YCbCr420 &&
                 range == NV_CTRL_CURRENT_COLOR_RANGE_LIMITED)
                 result = LIMITED_420;
-            else if (space == NV_CTRL_CURRENT_COLOR_SPACE_RGB)
+            else if (space == NV_CTRL_CURRENT_COLOR_SPACE_RGB &&
+                     range == NV_CTRL_CURRENT_COLOR_RANGE_FULL)
                 result = RGB;
             else
                 result = OTHER;
@@ -81,19 +83,29 @@ static enum Result identify(Display *d, RROutput output)
     return result;
 }
 
-static int safe_mode(const XRRCrtcInfo *crtc, const XRRModeInfo *m)
+static enum Timing safe_mode(const XRRCrtcInfo *crtc, const XRRModeInfo *m)
 {
     if (crtc->noutput != 1 || crtc->width != 3840 || crtc->height != 2160 ||
         crtc->mode != m->id || m->width != 3840 || m->height != 2160 ||
         (m->modeFlags & (RR_Interlace | RR_DoubleScan)) || !m->hTotal || !m->vTotal)
-        return 0;
+        return UNSUPPORTED;
+    if (m->dotClock == 533280000)
+        return m->hSyncStart == 3888 && m->hSyncEnd == 3920 && m->hTotal == 4000 &&
+               m->vSyncStart == 2163 && m->vSyncEnd == 2168 && m->vTotal == 2222 &&
+               m->modeFlags == (RR_HSyncPositive | RR_VSyncPositive) ? DIRECT : UNSUPPORTED;
     /* The KVM profile uses CTA VIC 97. adjust() still requires the actual
      * limited-range 4:2:0 signal before applying the highlight curve. */
     if (m->dotClock == 594000000)
         return m->hSyncStart == 4016 && m->hSyncEnd == 4104 && m->hTotal == 4400 &&
                m->vSyncStart == 2168 && m->vSyncEnd == 2178 && m->vTotal == 2250 &&
-               (m->modeFlags & RR_HSyncPositive) && (m->modeFlags & RR_VSyncPositive);
-    return lround(100.0 * m->dotClock / m->hTotal / m->vTotal) == 5994;
+               (m->modeFlags & RR_HSyncPositive) && (m->modeFlags & RR_VSyncPositive)
+               ? LEGACY : UNSUPPORTED;
+    return lround(100.0 * m->dotClock / m->hTotal / m->vTotal) == 5994 ? LEGACY : UNSUPPORTED;
+}
+
+static unsigned short nvidia_default(unsigned i)
+{
+    return (i << 6) + (i >> 5) + ((i >> 9) << 5);
 }
 
 /* Preserve the original grayscale curve exactly, including round-to-even.
@@ -124,11 +136,49 @@ static int level_of(const XRRCrtcGamma *g)
             return -1;
         linear &= v == sample(i, g->size, 0);
         if (expanded)
-            expanded = v == (i << 6) + (i >> 5) + ((i >> 9) << 5);
+            expanded = v == nvidia_default(i);
         if (calibrated)
             calibrated = v == sample(i, g->size, level);
     }
     return calibrated ? level : (linear || expanded) ? 0 : -1;
+}
+
+static int step(int current, enum Action action)
+{
+    if (action == UP)
+        return current > 95 ? 100 : current + 5;
+    if (action == DOWN)
+        return current < 45 ? 40 : current - 5;
+    return current;
+}
+
+/* Direct RGB scales all three channels equally from their original ramp, never
+ * from the last dimmed table. Retain which 100% representation the GPU used. */
+static unsigned short rgb_sample(unsigned i, int expanded, int level)
+{
+    unsigned base = expanded ? nvidia_default(i) : sample(i, 1024, 0);
+    return (base * level + 50) / 100;
+}
+
+static int rgb_level(const XRRCrtcGamma *g, int *expanded)
+{
+    if (g->size != 1024)
+        return -1;
+    int level = (g->red[1023] * 100 + 32767) / 65535;
+    if (level < 40 || level > 100 || level % 5)
+        return -1;
+    int linear = 1, native = 1;
+    for (int i = 0; i < g->size; ++i) {
+        int v = g->red[i];
+        if (v != g->green[i] || v != g->blue[i])
+            return -1;
+        linear &= v == rgb_sample(i, 0, level);
+        native &= v == rgb_sample(i, 1, level);
+        if (!linear && !native)
+            return -1;
+    }
+    *expanded = native;
+    return level;
 }
 
 static int next_level(int current, enum Action action, enum Signal signal)
@@ -141,30 +191,42 @@ static int next_level(int current, enum Action action, enum Signal signal)
         return current ? 0 : -1;
     if (signal != LIMITED_420)
         return -1;
-    if (!current)
-        current = 100;
-    if (action == UP)
-        return current > 95 ? 100 : current + 5;
-    if (action == DOWN)
-        return current < 45 ? 40 : current - 5;
-    return current;
+    return step(current ? current : 100, action);
 }
 
 static enum Result adjust(Display *d, XRRScreenResources *res, RROutput output,
-                          RRCrtc crtc, enum Action action)
+                          RRCrtc crtc, enum Action action, enum Timing timing)
 {
-    enum Signal signal = (action == GET || action == RESET) ? UNKNOWN : signal_type(d, output);
+    int direct = timing == DIRECT;
+    enum Signal signal = !direct && (action == GET || action == RESET)
+                         ? UNKNOWN : signal_type(d, output);
+    if (timing == UNSUPPORTED || (direct && signal != RGB))
+        return FAILED;
     XRRCrtcGamma *g = XRRGetCrtcGamma(d, crtc);
     if (!g)
         return FAILED;
     enum Result result = FAILED;
-    int current = level_of(g);
-    int next = next_level(current, action, signal);
+    int current, next, expanded = 0;
+    if (direct) {
+        current = rgb_level(g, &expanded);
+        if (current < 0) {
+            /* Only a known KVM curve can be cleared on a cable change. */
+            if ((action != APPLY && action != RESET) || g->size != 1024 || level_of(g) <= 0)
+                goto done;
+            next = 100;
+        } else {
+            next = action == RESET ? 100 : step(current, action);
+        }
+    } else {
+        current = level_of(g);
+        next = next_level(current, action, signal);
+    }
     if (next < 0)
         goto done;
     if (current != next) {
         for (int i = 0; i < g->size; ++i)
-            g->red[i] = g->green[i] = g->blue[i] = sample(i, g->size, next);
+            g->red[i] = g->green[i] = g->blue[i] =
+                direct ? rgb_sample(i, expanded, next) : sample(i, g->size, next);
         /* A hotplug can reassign this CRTC during the signal query. */
         XRRScreenResources *now = XRRGetScreenResourcesCurrent(d, DefaultRootWindow(d));
         if (!now)
@@ -175,7 +237,9 @@ static enum Result adjust(Display *d, XRRScreenResources *res, RROutput output,
             goto done;
         XRRSetCrtcGamma(d, crtc, g);
         XRRCrtcGamma *actual = XRRGetCrtcGamma(d, crtc);
-        int applied = actual && level_of(actual) == next;
+        int observed = 0;
+        int applied = actual && (direct ? rgb_level(actual, &observed) == next &&
+                                          observed == expanded : level_of(actual) == next);
         if (actual)
             XRRFreeGamma(actual);
         if (!applied)
@@ -212,11 +276,13 @@ static enum Result control(Display *d, enum Action action)
         XRRCrtcInfo *crtc = XRRGetCrtcInfo(d, res, id);
         if (!crtc)
             break;
-        for (int j = 0; j < res->nmode; ++j)
-            if (safe_mode(crtc, &res->modes[j]) && crtc->outputs[0] == output) {
-                result = adjust(d, res, output, id, action);
+        for (int j = 0; j < res->nmode; ++j) {
+            enum Timing timing = safe_mode(crtc, &res->modes[j]);
+            if (timing != UNSUPPORTED && crtc->outputs[0] == output) {
+                result = adjust(d, res, output, id, action, timing);
                 break;
             }
+        }
         XRRFreeCrtcInfo(crtc);
         break;
     }
