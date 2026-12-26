@@ -93,6 +93,14 @@ st(prompt+r'ls -1\n\033[38;5;110mconfig.h\ndrw.c\ndwm.c\nMakefile\nmotion.h\nove
 st(prompt+r'uname -s\n\033[38;5;81mLinux\033[0m\n\n'+prompt)
 print('base',order(),panel.tags(),panel.underline(),flush=True)
 assert len(order())==3
+# A stale ID or a bar without a dwm client record must not discard the rest
+# of the batch. The preview and the drag guard use the same geometry.
+live = panel.numbers(CLIENTS)
+frames = {}
+batched = panel.workspaces([0, *live, panel.bar], frames)
+assert frames == panel.visible(live, True)
+assert batched == panel.workspaces(live)
+assert panel.visible([]) == {}
 if os.environ['LAB_DETAILS'] == 'grid':
     combo('Alt_L','Control_L','Shift_L','2')
     combo('Alt_L','Shift_L','space')

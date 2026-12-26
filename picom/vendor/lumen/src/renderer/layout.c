@@ -7,6 +7,7 @@
 
 #include <picom/types.h>
 
+#include "backend/effect_geometry.h"
 #include "command_builder.h"
 #include "common.h"
 #include "region.h"
@@ -148,6 +149,7 @@ static bool layer_from_window(struct layer *out_layer, struct win *w, ivec2 size
 			most = max2(most, fabs(w->wobble.shape[i].x));
 			most = max2(most, fabs(w->wobble.shape[i].y));
 		}
+		out_layer->wobble_margin = wobble_margin(most);
 		// What is under a deformed window shows through where it used to be.
 		out_layer->is_opaque = false;
 		// The blur behind can't bend with the window: fade it out while the

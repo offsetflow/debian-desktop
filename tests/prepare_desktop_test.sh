@@ -86,6 +86,7 @@ for package_name in \
     libxcb-icccm4-dev \
     libxcb-ewmh-dev \
     libxcb-keysyms1-dev \
+    libpulse-mainloop-glib0 \
     pipewire-pulse \
     cava \
     fontconfig \

@@ -6,12 +6,6 @@ DESKTOP_BAR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export FONTCONFIG_FILE="$DESKTOP_BAR/fonts/meter.conf"
 export BAR_LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/polybar"
 mkdir -p "$BAR_LOG_DIR"
-# The native module disables itself if the sound server is not ready at login.
-# Probe only once. Keep a slower, usable volume control until the next bar reload.
-audio=pulseaudio
-if ! timeout 1 pamixer --get-volume >/dev/null 2>&1; then
-    audio=volume-fallback
-fi
 monitors=$(polybar --list-monitors)
 primary=$(printf '%s\n' "$monitors" | awk '/\(primary\)/ {sub(/:.*/, "", $1); print $1; exit}')
 if [ -z "$primary" ]; then
@@ -29,7 +23,7 @@ printf '%s\n' "$monitors" | while IFS= read -r line; do
         continue
     fi
     left_modules="system-mark floating xworkspaces"
-    right_modules="input-method brightness $audio wlan battery notifications power"
+    right_modules="input-method brightness pulseaudio wlan battery notifications power"
     if [ "$monitor" = "$primary" ]; then
         left_modules="$left_modules spectrum"
         right_modules="tray $right_modules"

@@ -125,6 +125,7 @@ struct Client {
 	unsigned long motion[DWM_WORDS];
 	unsigned long panelinfo[DWM_INFO_WORDS];
 	Window win;
+	Visual *visual; /* Owned by the display and fixed for the window's lifetime. */
 };
 
 typedef struct {
@@ -1302,6 +1303,7 @@ manage(Window w, XWindowAttributes *wa)
 
 	c = ecalloc(1, sizeof(Client));
 	c->win = w;
+	c->visual = wa->visual;
 	/* geometry */
 	c->x = c->oldx = wa->x;
 	c->y = c->oldy = wa->y;
@@ -2501,13 +2503,24 @@ updateclientlist(void)
 {
 	Client *c;
 	Monitor *m;
+	Window *windows;
+	int n = 0, i = 0;
 
-	XDeleteProperty(dpy, root, netatom[NetClientList]);
 	for (m = mons; m; m = m->next)
 		for (c = m->clients; c; c = c->next)
-			XChangeProperty(dpy, root, netatom[NetClientList],
-				XA_WINDOW, 32, PropModeAppend,
-				(unsigned char *) &(c->win), 1);
+			n++;
+	if (!n) {
+		XDeleteProperty(dpy, root, netatom[NetClientList]);
+		return;
+	}
+	/* A single PropertyNotify exposes the complete, monitor-ordered list. */
+	windows = ecalloc(n, sizeof *windows);
+	for (m = mons; m; m = m->next)
+		for (c = m->clients; c; c = c->next)
+			windows[i++] = c->win;
+	XChangeProperty(dpy, root, netatom[NetClientList], XA_WINDOW, 32,
+		PropModeReplace, (unsigned char *)windows, n);
+	free(windows);
 }
 void
 updatecurrentdesktop(void)

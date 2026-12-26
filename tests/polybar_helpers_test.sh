@@ -69,6 +69,25 @@ if native_brightness 1 down; then fail "unknown HDMI output must reject adjustme
 native_brightness 3 down
 grep -Fq -- '--output HDMI-0 --brightness 0.70' "$log" || fail "other HDMI model must retain its control"
 
+cat >"$tmpdir/pamixer" <<'FAKE_PAMIXER'
+#!/bin/sh
+case "$*" in
+    --get-volume-human) printf '%s\n' "$VOLUME" ;;
+    --increase\ 5|--decrease\ 5|--toggle-mute) printf '%s\n' "$*" >>"$ACTION_LOG" ;;
+    *) exit 1 ;;
+esac
+FAKE_PAMIXER
+chmod +x "$tmpdir/pamixer"
+audio() {
+    PATH="$tmpdir:$PATH" ACTION_LOG="$log" VOLUME="$1" "$repo_root/polybar/audio.sh" "$2"
+}
+[ "$(audio 62% get)" = "  62%" ] || fail "volume should preserve its percentage and glyph"
+[ "$(audio muted get)" = "  muted" ] || fail "muted volume should keep its glyph"
+[ "$(audio '' get)" = "  unavailable" ] || fail "missing sound service should remain visible"
+: >"$log"
+for action in up down toggle; do audio '' "$action"; done
+[ "$(cat "$log")" = "$(printf '%s\n' '--increase 5' '--decrease 5' '--toggle-mute')" ] || fail "changed volume actions"
+
 cat >"$tmpdir/fcitx5-remote" <<'FAKE_FCITX'
 #!/bin/sh
 if [ "${1:-}" = "-t" ]; then

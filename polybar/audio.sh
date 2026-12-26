@@ -3,17 +3,12 @@ set -eu
 
 case "${1:-get}" in
     get)
-        if ! muted=$(pamixer --get-mute 2>/dev/null); then
-            printf '%s\n' "  unavailable"
-        elif [ "$muted" = "true" ]; then
-            printf '%s\n' "  muted"
-        else
-            if volume=$(pamixer --get-volume 2>/dev/null); then
-                printf '  %s%%\n' "$volume"
-            else
-                printf '%s\n' "  unavailable"
-            fi
-        fi
+        value=$(pamixer --get-volume-human 2>/dev/null) || value=
+        case "$value" in
+            muted) printf '%s\n' "  muted" ;;
+            *%) printf '  %s%%\n' "${value%?}" ;;
+            *) printf '%s\n' "  unavailable" ;;
+        esac
         ;;
     toggle)
         pamixer --toggle-mute

@@ -122,14 +122,57 @@ int panel_property(uint32_t win, int prop, void *dst, int size) {
     return n;
 }
 
-int panel_frame(uint32_t win, int *out) {
-    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, xcb_get_geometry(c, win), NULL);
-    if (!g) return 0;
+static void frame_values(const xcb_get_geometry_reply_t *g, int *out) {
     out[0] = g->x; out[1] = g->y;
     out[2] = g->width + g->border_width*2; out[3] = g->height + g->border_width*2;
     out[4] = g->border_width;
+}
+
+int panel_frame(uint32_t win, int *out) {
+    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, xcb_get_geometry(c, win), NULL);
+    if (!g) return 0;
+    frame_values(g, out);
     free(g);
     return 1;
+}
+
+/* Matches Client in bridge.py. Use the existing six-word dwm protocol. */
+struct client_record {
+    uint32_t win, info[DWM_INFO_WORDS];
+    int frame[5];
+};
+
+int panel_clients(const uint32_t *ids, int count, struct client_record *out) {
+    if (!count) return 0;
+    struct request {
+        xcb_get_property_cookie_t info;
+        xcb_get_geometry_cookie_t geometry;
+    } *requests = calloc((size_t)count, sizeof(*requests));
+    if (!requests) return -1;
+
+    for (int i = 0; i < count; i++) {
+        requests[i].info = xcb_get_property(c, 0, ids[i], atoms[CLIENT_INFO],
+                                            XCB_ATOM_CARDINAL, 0, DWM_INFO_WORDS);
+        requests[i].geometry = xcb_get_geometry(c, ids[i]);
+    }
+    /* Reading the first reply flushes every request. Drain both replies even
+     * if a stale XID disappeared between the root list and this batch. */
+    int kept = 0;
+    for (int i = 0; i < count; i++) {
+        xcb_get_property_reply_t *r = xcb_get_property_reply(c, requests[i].info, NULL);
+        xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, requests[i].geometry, NULL);
+        if (r && g && r->type == XCB_ATOM_CARDINAL && r->format == 32 &&
+            !r->bytes_after && r->value_len == DWM_INFO_WORDS) {
+            out[kept].win = ids[i];
+            memcpy(out[kept].info, xcb_get_property_value(r), sizeof(out[kept].info));
+            frame_values(g, out[kept].frame);
+            kept++;
+        }
+        free(r);
+        free(g);
+    }
+    free(requests);
+    return kept;
 }
 
 typedef struct { uint32_t win; int x, y, state; } Event;

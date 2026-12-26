@@ -37,10 +37,14 @@ grep -Fq 'history-rm' "$popup" \
     || fail "notification center should remove one history item"
 grep -Fq 'history-pop' "$popup" \
     || fail "notification center should redisplay a history item"
-grep -Fq '"$DUNSTCTL_BIN" count displayed' "$toggle" \
-    || fail "opening the center should count displayed notifications"
-grep -Fq '"$DUNSTCTL_BIN" close' "$toggle" \
+grep -Fq '"$PID_FILE" --archive' "$toggle" \
+    || fail "opening the center should archive displayed notifications"
+grep -Fq 'NotificationCloseLast' "$popup" \
     || fail "opening the center should archive displayed notifications individually"
+grep -Fq 'NotificationListHistory' "$popup" \
+    || fail "notification history should use D-Bus"
+! grep -Fq 'subprocess.run' "$popup" \
+    || fail "do not block GTK while polling notifications"
 
 grep -Eq '^[[:space:]]*width[[:space:]]*=[[:space:]]*320$' "$dunstrc" \
     || fail "Dunst notifications should use a compact width"

@@ -14,6 +14,7 @@ from instances import panels
 from music import Player
 from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
+from volume import Volume
 
 NOTE = '  %{F#8dccff}%{F-}  '
 
@@ -23,10 +24,16 @@ def panel_action(pid, action):
                        Gio.SubprocessFlags.STDOUT_SILENCE)
 
 
+def broadcast(module, label):
+    for pid in panels():
+        panel_action(pid, f'#{module}.send.{label}')
+
+
 class Desktop(Spectrum):
     def __init__(self):
         super().__init__()
         self.panel = None
+        self.volume = None
         self.dirty = None
         self.tries = 0
         self.clients = set()
@@ -55,6 +62,7 @@ class Desktop(Spectrum):
             self.refresh_windows()
             self.refresh_layout()
             self.panel.lib.panel_ready(os.getpid())
+            self.volume = Volume(lambda label: broadcast('pulseaudio', label))
             self.read_input_state()
             GLib.timeout_add_seconds(1, self.read_input_state)
         except Exception as exc:
@@ -94,8 +102,7 @@ class Desktop(Spectrum):
         if state == self.input_state:
             return
         self.input_state = state
-        for pid in panels():
-            panel_action(pid, '#input-method.hook.0')
+        broadcast('input-method', {1: 'EN', 2: '中'}.get(state, ''))
 
     def show(self,line):
         super().show(line or NOTE)
@@ -117,10 +124,12 @@ class Desktop(Spectrum):
     def refresh_windows(self):
         self.dirty = None
         self.clients = set(self.panel.numbers(CLIENTS))
-        if self.drag.source and self.drag.frames!=self.panel.visible(self.clients,tiled=True):
+        tiled = {} if self.drag.source else None
+        snapshot = self.panel.workspaces(self.clients, tiled)
+        if tiled is not None and self.drag.frames != tiled:
             self.drag.cancel()
         old = self.peek.current
-        self.peek.refresh(self.clients)
+        self.peek.refresh(snapshot)
         if old != self.peek.current:
             self.music.dismiss()
             self.drag.cancel()
@@ -204,6 +213,8 @@ class Desktop(Spectrum):
         try:
             super().run()
         finally:
+            if self.volume:
+                self.volume.close()
             if self.panel:
                 self.panel.lib.panel_close()
 

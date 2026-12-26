@@ -7,6 +7,7 @@
 #include <xcb/xproto.h>
 
 #include "backend/backend.h"
+#include "dust.h"
 
 #include "log.h"
 #include "region.h"
@@ -102,6 +103,7 @@ struct gl_data {
 	GLuint samplers[GL_MAX_SAMPLERS];
 	GLuint buffer_objects[4];
 	GLuint vertex_array_objects[2];
+	struct gl_dust_mesh dust;
 
 	bool dithered_present;
 

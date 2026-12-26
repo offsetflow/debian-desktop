@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (c) Yuxuan Shui <yshuiv7@gmail.com>
 
+#include "backend/effect_geometry.h"
 #include "layout.h"
 #include "region.h"
 #include "utils/dynarr.h"
@@ -14,6 +15,12 @@
 static bool
 layer_compare(const struct layer *past_layer, const struct backend_command *past_layer_cmd,
               const struct layer *curr_layer, const struct backend_command *curr_layer_cmd) {
+	// The source can be unchanged while the mesh keeps moving. Include the old
+	// footprint even on the first frame after an effect has ended.
+	if (past_layer->wobbling || past_layer->dusting ||
+	    curr_layer->wobbling || curr_layer->dusting) {
+		return false;
+	}
 	if (!ibox_eq(past_layer->crop, curr_layer->crop)) {
 		return false;
 	}
@@ -62,7 +69,22 @@ layer_compare(const struct layer *past_layer, const struct backend_command *past
 static inline void region_union_render_layer(region_t *region, const struct layer *layer,
                                              const struct backend_command *cmds) {
 	for (auto i = cmds; i < &cmds[layer->number_of_commands]; i++) {
-		pixman_region32_union(region, region, &i->target_mask);
+		if (i->op != BACKEND_COMMAND_BLIT || (!i->blit.wobble && !i->blit.dust)) {
+			pixman_region32_union(region, region, &i->target_mask);
+			continue;
+		}
+		if (!pixman_region32_not_empty(&i->target_mask)) {
+			continue;
+		}
+		// Include both the original mask (used for mesh culling) and every
+		// possible displaced vertex. Shadows may have their own moving mask.
+		auto box = *pixman_region32_extents(&i->target_mask);
+		int pad = layer->wobbling ? layer->wobble_margin : 0;
+		margin_t m = i->blit.dust ? dust_margins(&layer->dust, box)
+		                          : (margin_t){pad, pad, pad, pad};
+		pixman_region32_union_rect(region, region, box.x1 - m.left, box.y1 - m.top,
+		                           (unsigned)(box.x2 - box.x1 + m.left + m.right),
+		                           (unsigned)(box.y2 - box.y1 + m.top + m.bottom));
 	}
 }
 
@@ -146,27 +168,8 @@ void layout_manager_damage(struct layout_manager *lm, unsigned buffer_age,
 	unsigned past_layer_rank = 0, curr_layer_rank = 0;
 	auto past_layout = layout_manager_layout(lm, buffer_age);
 	auto curr_layout = layout_manager_layout(lm, 0);
-	// Mesh vertices and dust may leave the nominal window bounds. Refresh
-	// the whole buffer only on frames where such pixels appear or disappear.
-	for (unsigned i = 0; i < 2; i++) {
-		auto frame = layout_manager_layout(lm, i ? buffer_age : 0);
-		dynarr_foreach(frame->layers, l) {
-			if (l->wobbling || l->dusting) {
-				pixman_region32_union_rect(damage, damage, 0, 0,
-				                           (unsigned)curr_layout->size.width,
-				                           (unsigned)curr_layout->size.height);
-				return;
-			}
-		}
-	}
-	auto past_layer = &past_layout->layers[past_layer_rank];
-	auto curr_layer = &curr_layout->layers[curr_layer_rank];
-	auto past_layer_cmd = &past_layout->commands[past_layout->first_layer_start];
-	auto curr_layer_cmd = &curr_layout->commands[curr_layout->first_layer_start];
-	region_t scratch_region;
-	pixman_region32_init(&scratch_region);
 	pixman_region32_clear(damage);
-	if (past_layout->size.width != curr_layout->size.width ||
+	if (!past_layout->commands || past_layout->size.width != curr_layout->size.width ||
 	    past_layout->size.height != curr_layout->size.height ||
 	    past_layout->root_image_generation != curr_layout->root_image_generation) {
 		pixman_region32_union_rect(damage, damage, 0, 0,
@@ -174,6 +177,12 @@ void layout_manager_damage(struct layout_manager *lm, unsigned buffer_age,
 		                           (unsigned)curr_layout->size.height);
 		return;
 	}
+	auto past_layer = past_layout->layers;
+	auto curr_layer = curr_layout->layers;
+	auto past_layer_cmd = &past_layout->commands[past_layout->first_layer_start];
+	auto curr_layer_cmd = &curr_layout->commands[curr_layout->first_layer_start];
+	region_t scratch_region;
+	pixman_region32_init(&scratch_region);
 	if (log_get_level_tls() <= LOG_LEVEL_TRACE) {
 		log_trace("Comparing across %d layouts:", buffer_age);
 		for (unsigned l = 0; l <= buffer_age; l++) {
@@ -310,6 +319,9 @@ void layout_manager_damage(struct layout_manager *lm, unsigned buffer_age,
 			}
 		}
 	}
+	pixman_region32_intersect_rect(damage, damage, 0, 0,
+	                               (unsigned)curr_layout->size.width,
+	                               (unsigned)curr_layout->size.height);
 	pixman_region32_fini(&scratch_region);
 }
 

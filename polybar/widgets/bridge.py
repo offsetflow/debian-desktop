@@ -13,13 +13,18 @@ from gi.repository import Gdk
 from layout import Box
 
 CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME = range(7)
-CLIENT_INFO = 9
 FLOAT_BARS, WM_PID = 11, 12
 LIB = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop/libdetails.so'
 
 
 class Event(ct.Structure):
     _fields_ = [('win',ct.c_uint32), ('x',ct.c_int), ('y',ct.c_int), ('state',ct.c_int)]
+
+
+class Client(ct.Structure):
+    _fields_ = [('win',ct.c_uint32), ('desktop',ct.c_uint32), ('tags',ct.c_uint32),
+                ('movable',ct.c_uint32), ('hidden',ct.c_uint32), ('x',ct.c_int32),
+                ('y',ct.c_int32), ('frame',ct.c_int*5)]
 
 
 def keycode(keyval):
@@ -43,6 +48,7 @@ class Panel:
     def __init__(self, bar):
         self.bar = bar
         self.lib = ct.CDLL(str(LIB))
+        self.lib.panel_clients.argtypes = [ct.POINTER(ct.c_uint32),ct.c_int,ct.POINTER(Client)]
         for name in ['panel_ready','panel_close','panel_end','panel_swap','panel_switch']:
             getattr(self.lib, name).restype = None
         esc = keycode(Gdk.KEY_Escape)
@@ -106,36 +112,38 @@ class Panel:
         arr = (ct.c_int*5)()
         return Box(*arr[:4]) if self.lib.panel_frame(win,arr) else None
 
-    def clients(self, ids, tiled=False):
-        """Read tag ownership even for clients that dwm has moved off-screen."""
-        for wid in ids:
-            raw = self.prop(CLIENT_INFO,wid)
-            if len(raw) != 24:
+    def clients(self, ids):
+        """Read tag ownership and geometry in one batch, including parked windows."""
+        n = len(ids)
+        records = (Client*n)()
+        count = self.lib.panel_clients((ct.c_uint32*n)(*ids), n, records)
+        if count < 0:
+            raise MemoryError('Cannot allocate panel window queries')
+        for i in range(count):
+            row = records[i]
+            if not self.start <= row.desktop < self.start+9:
                 continue
-            desktop,tags,movable,hidden,x,y = struct.unpack('=IIIIii',raw)
-            if not self.start <= desktop < self.start+9:
-                continue
-            if tiled and (hidden or not movable):
-                continue
-            box = self.frame(wid)
-            if not box:
-                continue
-            if hidden:
-                box = Box(x,y,box.w,box.h)
+            box = Box(*row.frame[:4])
+            if row.hidden:
+                box = Box(row.x,row.y,box.w,box.h)
             elif not self.area.contains(*box.center):
                 continue
-            yield wid,box,desktop-self.start,tags,hidden
+            yield row,box
 
     def visible(self, ids, tiled=False):
-        return {wid:box for wid,box,_,_,hidden in self.clients(ids,tiled) if not hidden}
+        return {row.win:box for row,box in self.clients(ids)
+                if not row.hidden and (not tiled or row.movable)}
 
-    def workspaces(self,ids):
+    def workspaces(self,ids,tiled=None):
         views = [{} for _ in range(9)]
         current = None
-        for wid,box,current,tags,_ in self.clients(ids):
+        for row,box in self.clients(ids):
+            current = row.desktop-self.start
+            if tiled is not None and row.movable and not row.hidden:
+                tiled[row.win] = box
             for tag,view in enumerate(views):
-                if tags & (1 << tag):
-                    view[wid] = box
+                if row.tags & (1 << tag):
+                    view[row.win] = box
         return current,views
 
     def underline(self):

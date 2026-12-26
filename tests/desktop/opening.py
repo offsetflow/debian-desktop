@@ -49,9 +49,14 @@ def check():
     combo('Alt_L', 'Shift_L', 'c')
     close = sample(700)
     until(lambda: len(windows('st')) == 2)
+    wait(.25)
+    # After the last particle vanishes the expanded lower tile must have a
+    # flat background again, including pixels outside the old tile's edge.
+    settled = roughness()
     print('Blank-row edge counts on open', opens, 'and close', close)
     assert max(opens) < 15, 'Unexpected dust while opening a terminal'
     assert close >= 15, 'Missing dust on close'
+    assert settled < 15, f'Particle residue after close: {settled}'
     print('PASS: three clean terminal openings, dust only on close')
 
 

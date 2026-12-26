@@ -22,7 +22,11 @@ for module in system-mark floating xworkspaces spectrum date tray input-method b
     grep -Fq "[module/$module]" "$config" || fail "missing module: $module"
 done
 
-grep -Fq 'type = internal/pulseaudio' "$config" || fail "volume must subscribe to the sound server"
+! grep -Fq 'type = internal/pulseaudio' "$config" || fail "do not poll per screen for audio events"
+grep -Fq 'pa_context_subscribe' "$repo_root/polybar/widgets/volume.py" || fail "subscribe to volume changes"
+grep -Fq 'hook-0 = "$DESKTOP_BAR/level.sh" audio get' "$config" || fail "initial audio read"
+grep -Fq 'audio toggle:' "$config" || fail "preserve the volume menu"
+grep -Fq 'audio up:' "$config" && grep -Fq 'audio down:' "$config" || fail "preserve volume scrolling"
 grep -Fq 'type = custom/ipc' "$config" || fail "input method must not poll per monitor"
 grep -Fq 'type = internal/tray' "$config"     || fail "primary bar should use the native tray"
 grep -Fq 'pin-workspaces = true' "$config"     || fail "workspaces must remain monitor-local"

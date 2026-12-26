@@ -35,6 +35,9 @@ desktop_runtime=(
     fcitx5-config-qt
     pipewire
     pipewire-pulse
+    # 通过 GTK 已有的 GLib 主循环向所有顶栏推送默认输出音量。
+    libpulse0
+    libpulse-mainloop-glib0
     wireplumber
     bluez
     libspa-0.2-bluetooth
@@ -198,7 +201,7 @@ case "${1:-}" in
             packages+=(
                 "${build_tools[@]}" "${fonts[@]}" "${suckless_headers[@]}"
                 "${fcitx_headers[@]}" "${picom_headers[@]}" "${i3lock_color_headers[@]}"
-                libgl1-mesa-dri libglx-mesa0 polybar dunst pamixer fcitx5-modules
+                libgl1-mesa-dri libglx-mesa0 polybar dunst pamixer libpulse-mainloop-glib0 fcitx5-modules
                 xdg-desktop-portal-gtk adwaita-icon-theme
                 # dunstctl rules 通过 busctl 检查通知配置。
                 systemd libnotify-bin

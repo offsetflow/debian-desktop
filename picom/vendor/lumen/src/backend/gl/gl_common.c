@@ -542,13 +542,6 @@ static inline void gl_y_flip_texture(int nrects, GLfloat *coord, GLint texture_h
 /// Narrower cells across, for pleats to come out round.
 #define WOBBLE_PLEAT_CELL 8
 
-/// The first grid line after `p`, on a grid of `cell` anchored at `origin`.
-static inline int wobble_next_grid_line(int p, int origin, int cell) {
-	int d = p - origin;
-	int k = d >= 0 ? d / cell : -((-d + cell - 1) / cell);
-	return origin + (k + 1) * cell;
-}
-
 /// Cut `rects` into cells on a WOBBLE_CELL grid anchored at the wobble's origin, so the
 /// deformation can bend them. Cells of neighbouring rectangles share their corners
 /// on the grid lines. Returns a new array, its length in `ncells`.
@@ -566,10 +559,10 @@ gl_wobble_cells(const struct backend_wobble *wobble, int nrects, const rect_t *r
 	for (int i = 0; i < nrects; i++) {
 		auto r = rects[i];
 		for (int y = r.y1; y < r.y2;) {
-			int gy = wobble_next_grid_line(y, wobble->origin.y, WOBBLE_CELL);
+			int gy = gl_next_grid_line(y, wobble->origin.y, WOBBLE_CELL);
 			int y2 = min2(gy, r.y2);
 			for (int x = r.x1; x < r.x2;) {
-				int gx = wobble_next_grid_line(x, wobble->origin.x, cell_x);
+				int gx = gl_next_grid_line(x, wobble->origin.x, cell_x);
 				int x2 = min2(gx, r.x2);
 				cells[n++] = (rect_t){.x1 = x, .y1 = y, .x2 = x2, .y2 = y2};
 				x = x2;
@@ -629,119 +622,6 @@ static void gl_wobble_coords(const struct backend_wobble *wobble, int nrects,
 	}
 }
 
-/// A window turning to dust (Lumen). It is cut into specks of DUST_SPECKS or so; a
-/// sweep across it, left to right and a little downwards, lets them go over the
-/// first half of the effect, and each drifts up and away with the wind for a third
-/// to a half of it, shrinking and fading.
-#define DUST_SPECKS 25000.0
-
-static inline uint32_t dust_hash(uint32_t x) {
-	x ^= x >> 16;
-	x *= 0x7feb352dU;
-	x ^= x >> 15;
-	x *= 0x846ca68bU;
-	x ^= x >> 16;
-	return x;
-}
-
-/// The `k`th random number, 0 to 1, of the speck at `gx`, `gy`.
-static inline double dust_random(const struct backend_dust *dust, int gx, int gy, uint32_t k) {
-	uint32_t h = dust_hash((uint32_t)gx * 73856093U ^ (uint32_t)gy * 19349663U ^
-	                       dust->seed ^ (k + 1) * 83492791U);
-	return (double)h / 4294967296.0;
-}
-
-static inline int dust_cell(const struct backend_dust *dust) {
-	double area = (double)max2(dust->size.width, 1) * max2(dust->size.height, 1);
-	return max2(4, (int)ceil(sqrt(area / DUST_SPECKS)));
-}
-
-/// How far the speck at `gx`, `gy` has gone: 0 or less while it is still in place,
-/// 1 or more once it has faded away.
-static double dust_fraction(const struct backend_dust *dust, int gx, int gy, int cell) {
-	double u = ((gx + 0.5) * cell) / max2(dust->size.width, 1);
-	double v = ((gy + 0.5) * cell) / max2(dust->size.height, 1);
-	double key = 0.8 * u + 0.2 * v + (dust_random(dust, gx, gy, 0) - 0.5) * 0.15;
-	key = key < 0 ? 0 : key > 1 ? 1 : key;
-	double start = 0.5 * key;
-	double life = 0.32 + 0.18 * dust_random(dust, gx, gy, 1);
-	return (dust->progress - start) / life;
-}
-
-/// Cut `rects` into specks on the dust's grid, leaving out those already gone. Returns
-/// a new array, its length in `ncells`, and in `grid` each one's place on the grid.
-static rect_t *gl_dust_cells(const struct backend_dust *dust, int nrects, const rect_t *rects,
-                             int *ncells, ivec2 **grid) {
-	int cell = dust_cell(dust);
-	int n = 0;
-	for (int i = 0; i < nrects; i++) {
-		n += ((rects[i].x2 - rects[i].x1) / cell + 2) * ((rects[i].y2 - rects[i].y1) / cell + 2);
-	}
-	auto cells = ccalloc(n, rect_t);
-	*grid = ccalloc(n, ivec2);
-	n = 0;
-	for (int i = 0; i < nrects; i++) {
-		auto r = rects[i];
-		for (int y = r.y1; y < r.y2;) {
-			int gy = wobble_next_grid_line(y, dust->origin.y, cell);
-			int y2 = min2(gy, r.y2);
-			int row = (gy - dust->origin.y) / cell - 1;
-			for (int x = r.x1; x < r.x2;) {
-				int gx = wobble_next_grid_line(x, dust->origin.x, cell);
-				int x2 = min2(gx, r.x2);
-				int col = (gx - dust->origin.x) / cell - 1;
-				if (dust_fraction(dust, col, row, cell) < 1) {
-					(*grid)[n] = (ivec2){.x = col, .y = row};
-					cells[n++] = (rect_t){.x1 = x, .y1 = y, .x2 = x2, .y2 = y2};
-				}
-				x = x2;
-			}
-			y = y2;
-		}
-	}
-	*ncells = n;
-	return cells;
-}
-
-/// Move each speck of `nrects` quads where the wind has taken it, shrink it, and put
-/// how faded it is in `shade` (negative: see the blit shader).
-static void gl_dust_coords(const struct backend_dust *dust, int nrects, const ivec2 *grid,
-                           GLfloat *coord, GLfloat *shade) {
-	int cell = dust_cell(dust);
-	double w = max2(dust->size.width, 1), h = max2(dust->size.height, 1);
-	for (int i = 0; i < nrects; i++) {
-		int gx = grid[i].x, gy = grid[i].y;
-		double f = dust_fraction(dust, gx, gy, cell);
-		GLfloat *q = &coord[i * 16];
-		if (f <= 0) {
-			for (int k = 0; k < 4; k++) {
-				shade[i * 4 + k] = -1;
-			}
-			continue;
-		}
-		double r[6];
-		for (uint32_t k = 0; k < 6; k++) {
-			r[k] = dust_random(dust, gx, gy, k + 2);
-		}
-		double u = ((gx + 0.5) * cell) / w, v = ((gy + 0.5) * cell) / h;
-		double e = pow(f, 1.6);        // the wind takes it slowly, then faster
-		double dx = (140 + 380 * r[0]) * e + (u - 0.5) * 120 * e +
-		            18 * sin(2 * M_PI * (r[2] + 1.3 * f)) * f;
-		double dy = -(70 + 260 * r[1]) * e + (v - 0.5) * 70 * e +
-		            14 * cos(2 * M_PI * (r[3] + 1.1 * f)) * f;
-		double s = 1 - 0.7 * f;
-		double a = 1 - f * f;          // seen most of the way, gone at the end
-		a = a < 1e-4 ? 1e-4 : a;
-		double cx = (q[0] + q[4] + q[8] + q[12]) / 4, cy = (q[1] + q[5] + q[9] + q[13]) / 4;
-		for (int k = 0; k < 4; k++) {
-			GLfloat *p = &q[k * 4];
-			p[0] = (GLfloat)(cx + (p[0] - cx) * s + dx);
-			p[1] = (GLfloat)(cy + (p[1] - cy) * s + dy);
-			shade[i * 4 + k] = (GLfloat)-a;
-		}
-	}
-}
-
 /// Interleave each vertex of `coord` (4 numbers a vertex) with its shade, into a new
 /// array of 5 numbers a vertex.
 static GLfloat *gl_interleave_shade(int nrects, const GLfloat *coord, const GLfloat *shade) {
@@ -753,54 +633,9 @@ static GLfloat *gl_interleave_shade(int nrects, const GLfloat *coord, const GLfl
 	return out;
 }
 
-/// Lower `struct backend_blit_args` into a list of GL coordinates, vertex indices, a
-/// shader, and uniforms.
-static int
-gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_args *args,
-                   GLfloat **coord, GLuint **indices, GLfloat **shade,
-                   struct gl_shader **shader, struct gl_uniform_value *uniforms) {
+static void gl_blit_uniforms(struct gl_data *gd, const struct backend_blit_args *args,
+                             struct gl_shader **shader, struct gl_uniform_value *uniforms) {
 	auto img = (struct gl_texture *)args->source_image;
-	int nrects;
-	const rect_t *rects;
-	rects = pixman_region32_rectangles(args->target_mask, &nrects);
-	if (!nrects) {
-		// Nothing to paint
-		return 0;
-	}
-	rect_t *cells = NULL;
-	ivec2 *dust_grid = NULL;
-	if (args->dust != NULL) {
-		cells = gl_dust_cells(args->dust, nrects, rects, &nrects, &dust_grid);
-		rects = cells;
-		if (!nrects) {
-			free(cells);
-			free(dust_grid);
-			return 0;
-		}
-	} else if (args->wobble != NULL) {
-		cells = gl_wobble_cells(args->wobble, nrects, rects, &nrects);
-		rects = cells;
-	}
-	*coord = ccalloc(nrects * 16, GLfloat);
-	*indices = ccalloc(nrects * 6, GLuint);
-	gl_mask_rects_to_coords(origin, nrects, rects, args->scale, *coord, *indices);
-	*shade = NULL;
-	if (args->dust != NULL) {
-		*shade = ccalloc(nrects * 4, GLfloat);
-		gl_dust_coords(args->dust, nrects, dust_grid, *coord, *shade);
-		free(dust_grid);
-		free(cells);
-	} else if (args->wobble != NULL) {
-		if (args->wobble_shading) {
-			*shade = ccalloc(nrects * 4, GLfloat);
-		}
-		gl_wobble_coords(args->wobble, nrects, *coord, *shade);
-		free(cells);
-	}
-	if (!img->y_inverted) {
-		gl_y_flip_texture(nrects, *coord, img->height);
-	}
-
 	// Keep per-monitor compositing, damage tracking, alpha blending and overlays.
 	// The copy shader has one texture fetch and no shadow/mask/lighting work.
 	if (args->lightweight && !args->source_mask && !args->shader &&
@@ -812,7 +647,7 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 		uniforms[UNIFORM_TEX_LOC] = (struct gl_uniform_value){
 		    .type = GL_TEXTURE_2D, .tu = {img->texture, gd->samplers[GL_SAMPLER_EDGE]}};
 		log_trace("dwm lightweight blit");
-		return nrects;
+		return;
 	}
 
 	auto mask_texture = gd->default_mask_texture;
@@ -879,7 +714,6 @@ gl_lower_blit_args(struct gl_data *gd, ivec2 origin, const struct backend_blit_a
 		};
 	}
 	memcpy(uniforms, from_uniforms, sizeof(from_uniforms));
-	return nrects;
 }
 
 bool gl_blit(backend_t *base, ivec2 origin, image_handle target_,
@@ -893,38 +727,68 @@ bool gl_blit(backend_t *base, ivec2 origin, image_handle target_,
 		return false;
 	}
 
-	GLfloat *coord;
-	GLuint *indices;
-	GLfloat *shade;
-	struct gl_shader *shader;
-	struct gl_uniform_value uniforms[NUMBER_OF_UNIFORMS] = {};
-	int nrects = gl_lower_blit_args(gd, origin, args, &coord, &indices, &shade,
-	                                &shader, uniforms);
-	if (nrects == 0) {
+	int nrects;
+	const rect_t *rects = pixman_region32_rectangles(args->target_mask, &nrects);
+	if (!nrects) {
 		return true;
 	}
-	if (!target->y_inverted) {
-		log_trace("Flipping target texture");
-		gl_y_flip_target(nrects, coord, target->height);
+	GLfloat *coord;
+	GLuint *indices;
+	const struct gl_vertex_attribs_definition *attribs = &gl_blit_vertex_attribs;
+	if (args->dust) {
+		nrects = gl_dust_build(&gd->dust, args->dust, origin, args->scale, nrects, rects,
+		                       source->y_inverted ? 0 : source->height,
+		                       target->y_inverted ? 0 : target->height);
+		if (nrects <= 0) {
+			return nrects == 0;
+		}
+		coord = gd->dust.vertices;
+		indices = gd->dust.indices;
+		attribs = &gl_blit_vertex_attribs_shaded;
+	} else {
+		rect_t *cells = NULL;
+		if (args->wobble) {
+			cells = gl_wobble_cells(args->wobble, nrects, rects, &nrects);
+			rects = cells;
+		}
+		coord = ccalloc(nrects * 16, GLfloat);
+		indices = ccalloc(nrects * 6, GLuint);
+		gl_mask_rects_to_coords(origin, nrects, rects, args->scale, coord, indices);
+		free(cells);
+		GLfloat *shade = NULL;
+		if (args->wobble) {
+			if (args->wobble_shading) {
+				shade = ccalloc(nrects * 4, GLfloat);
+			}
+			gl_wobble_coords(args->wobble, nrects, coord, shade);
+		}
+		if (!source->y_inverted) {
+			gl_y_flip_texture(nrects, coord, source->height);
+		}
+		if (!target->y_inverted) {
+			gl_y_flip_target(nrects, coord, target->height);
+		}
+		if (shade) {
+			GLfloat *shaded = gl_interleave_shade(nrects, coord, shade);
+			free(shade);
+			free(coord);
+			coord = shaded;
+			attribs = &gl_blit_vertex_attribs_shaded;
+		}
 	}
 
+	struct gl_shader *shader;
+	struct gl_uniform_value uniforms[NUMBER_OF_UNIFORMS] = {};
+	gl_blit_uniforms(gd, args, &shader, uniforms);
 	auto fbo = gl_bind_image_to_fbo(gd, target_);
 	// X pixmap is in premultiplied alpha, so we might just as well use it too.
-	// Thanks to derhass for help.
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	if (shade) {
-		auto shaded = gl_interleave_shade(nrects, coord, shade);
-		gl_blit_inner(gd, fbo, nrects, shaded, indices, &gl_blit_vertex_attribs_shaded,
-		              shader, NUMBER_OF_UNIFORMS, uniforms);
-		free(shaded);
-		free(shade);
-	} else {
-		gl_blit_inner(gd, fbo, nrects, coord, indices, &gl_blit_vertex_attribs,
-		              shader, NUMBER_OF_UNIFORMS, uniforms);
+	gl_blit_inner(gd, fbo, nrects, coord, indices, attribs, shader, NUMBER_OF_UNIFORMS,
+	              uniforms);
+	if (!args->dust) {
+		free(indices);
+		free(coord);
 	}
-
-	free(indices);
-	free(coord);
 	return true;
 }
 
@@ -1304,6 +1168,7 @@ bool gl_init(struct gl_data *gd, session_t *ps) {
 }
 
 void gl_deinit(struct gl_data *gd) {
+	gl_dust_free(&gd->dust);
 	if (gd->logger) {
 		log_remove_target_tls(gd->logger);
 		gd->logger = NULL;

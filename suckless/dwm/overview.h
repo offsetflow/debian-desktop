@@ -29,41 +29,62 @@ overviewcanvas(Monitor *m)
 	return overview4k;
 }
 
-static Pixmap
-thumbnail(Client *c, int w, int h, int title)
+typedef struct {
+	xcb_pixmap_t image;
+	xcb_void_cookie_t name;
+	xcb_get_window_attributes_cookie_t attributes;
+	xcb_get_geometry_cookie_t geometry;
+} ThumbnailRequest;
+
+/* Flush Xlib first, then pipeline the entire monitor on its shared connection.
+ * Naming the redirected pixmap keeps off-tag and occluded windows intact. */
+static void
+requestthumbnails(xcb_connection_t *xc, Monitor *m, ThumbnailRequest *requests)
 {
-	XWindowAttributes wa;
+	XFlush(dpy);
+	for (Client *c = m->clients; c; c = c->next, requests++) {
+		if (c->w <= 0 || c->h <= 0)
+			continue;
+		xcb_pixmap_t image = xcb_generate_id(xc);
+		if (image == (xcb_pixmap_t)-1)
+			continue;
+		requests->image = image;
+		requests->name = xcb_composite_name_window_pixmap_checked(xc, c->win, image);
+		requests->attributes = xcb_get_window_attributes(xc, c->win);
+		requests->geometry = xcb_get_geometry(xc, c->win);
+	}
+	xcb_flush(xc);
+}
+
+static Pixmap
+thumbnail(xcb_connection_t *xc, ThumbnailRequest *request, Client *c, int w, int h, int title)
+{
 	XRenderPictFormat *fmt;
 	XRenderColor matte = {0x1515, 0x1b1b, 0x2929, 0xffff};
-	Pixmap image, out;
+	Pixmap out = None;
 	Picture src, dst;
-	xcb_generic_error_t *err;
-	xcb_connection_t *xc;
 	char label[320];
 
-	if (!XGetWindowAttributes(dpy, c->win, &wa) || wa.map_state != IsViewable)
-		return None;
-	if (!(fmt = XRenderFindVisualFormat(dpy, wa.visual)))
-		return None;
+	/* Drain both replies even if the client vanished. They also fence the
+	 * earlier checked name request so checking it needs no extra round trip. */
+	xcb_get_window_attributes_reply_t *a =
+		xcb_get_window_attributes_reply(xc, request->attributes, NULL);
+	xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(xc, request->geometry, NULL);
+	xcb_generic_error_t *err = xcb_request_check(xc, request->name);
+	if (err || !a || !g || a->map_state != XCB_MAP_STATE_VIEWABLE ||
+	    a->visual != XVisualIDFromVisual(c->visual) || !g->width || !g->height)
+		goto done;
+	if (!(fmt = XRenderFindVisualFormat(dpy, c->visual)))
+		goto done;
 
-	/* Naming the redirected pixmap avoids clipping hidden/occluded windows. */
-	image = XAllocID(dpy);
-	xc = XGetXCBConnection(dpy);
-	XFlush(dpy);
-	err = xcb_request_check(xc, xcb_composite_name_window_pixmap_checked(
-		xc, (xcb_window_t)c->win, (xcb_pixmap_t)image));
-	if (err) {
-		free(err);
-		return None;
-	}
 	out = XCreatePixmap(dpy, root, w, h, DefaultDepth(dpy, screen));
-	src = XRenderCreatePicture(dpy, image, fmt, 0, NULL);
+	src = XRenderCreatePicture(dpy, request->image, fmt, 0, NULL);
 	dst = XRenderCreatePicture(dpy, out, XRenderFindVisualFormat(dpy,
 		DefaultVisual(dpy, screen)), 0, NULL);
 	XRenderFillRectangle(dpy, PictOpSrc, dst, &matte, 0, 0, w, h);
 	XTransform scale = {{
-		{ XDoubleToFixed((double)wa.width / w), 0, XDoubleToFixed(wa.border_width) },
-		{ 0, XDoubleToFixed((double)wa.height / (h - title)), XDoubleToFixed(wa.border_width) },
+		{ XDoubleToFixed((double)g->width / w), 0, XDoubleToFixed(g->border_width) },
+		{ 0, XDoubleToFixed((double)g->height / (h - title)), XDoubleToFixed(g->border_width) },
 		{ 0, 0, XDoubleToFixed(1) }
 	}};
 	XRenderSetPictureTransform(dpy, src, &scale);
@@ -71,7 +92,6 @@ thumbnail(Client *c, int w, int h, int title)
 	XRenderComposite(dpy, PictOpOver, src, None, dst, 0, 0, 0, 0, 0, title, w, h - title);
 	XRenderFreePicture(dpy, src);
 	XRenderFreePicture(dpy, dst);
-	XFreePixmap(dpy, image);
 
 	if (title) {
 		Drw *canvas = overviewcanvas(c->mon);
@@ -84,6 +104,12 @@ thumbnail(Client *c, int w, int h, int title)
 		XFillRectangle(dpy, canvas->drawable, canvas->gc, 0, 0, monitorpx(c->mon, 4), title);
 		XCopyArea(dpy, canvas->drawable, out, canvas->gc, 0, 0, w, title, 0, 0);
 	}
+done:
+	if (!err)
+		XFreePixmap(dpy, request->image);
+	free(err);
+	free(g);
+	free(a);
 	return out;
 }
 
@@ -177,15 +203,20 @@ setpreviewwins(Monitor *m)
 	cellh = MIN((m->wh - 2 * outer - (rows - 1) * gap) / rows, m->wh * 74 / 100);
 
 	int title = cellh > monitorpx(m, 78) ? (int)overviewcanvas(m)->h : 0;
+	int maxw = cellw - 6, maxh = cellh - title - 6;
+	xcb_connection_t *xc = XGetXCBConnection(dpy);
+	if (!xc || maxw < 8 || maxh < 8)
+		return 0;
+	ThumbnailRequest *requests = ecalloc(n, sizeof *requests);
+	requestthumbnails(xc, m, requests);
 	for (c = m->clients; c; c = c->next, i++) {
-		int row = i / cols, rowcount = MIN(cols, n - row * cols);
-		int maxw = cellw - 6, maxh = cellh - title - 6;
-		if (maxw < 8 || maxh < 8 || c->w <= 0 || c->h <= 0)
+		if (!requests[i].image)
 			continue;
+		int row = i / cols, rowcount = MIN(cols, n - row * cols);
 		double ratio = MIN((double)maxw / c->w, (double)maxh / c->h);
 		int w = MAX(2, (int)(c->w * ratio));
 		int h = MAX(2, (int)(c->h * ratio)) + title;
-		Pixmap pixmap = thumbnail(c, w, h, title);
+		Pixmap pixmap = thumbnail(xc, &requests[i], c, w, h, title);
 		if (!pixmap)
 			continue;
 		Preview *p = &c->preview;
@@ -205,6 +236,7 @@ setpreviewwins(Monitor *m)
 		publishmotion(p->win, m, DWM_CARD, 0, c->win, NULL);
 		count++;
 	}
+	free(requests);
 	if (!count)
 		return 0;
 	overviewwin = XCreateSimpleWindow(dpy, root, m->wx, m->wy, m->ww, m->wh,

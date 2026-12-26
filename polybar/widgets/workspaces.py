@@ -20,13 +20,13 @@ class Preview(Surface):
         self.last_inside = 0
         self.connect('button-press-event',self.choose)
 
-    def refresh(self, ids):
+    def refresh(self, snapshot):
         names = self.panel.tags()
         desktop = self.panel.first(CURRENT)
         if desktop is None or len(names) != 9:
             self.dismiss()
             return
-        idx,views = self.panel.workspaces(ids)
+        idx,views = snapshot
         if idx is None and self.panel.start <= desktop < self.panel.start+9:
             idx = desktop-self.panel.start
         if self.current != idx or self.names != names:
