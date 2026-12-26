@@ -1,9 +1,10 @@
 """Mixed-DPI window transfers and shortcuts, only on the private XTEST display."""
+import os
 from pathlib import Path
 import re
 import subprocess
 
-from input import Gdk, active, c, d, lib, mod, move, out, prop, root, until, wait
+from input import Gdk, active, button, c, d, lib, mod, move, out, prop, root, until, wait
 
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
@@ -16,18 +17,24 @@ left = (0, 40, 1920, 1040, 0)
 right = (1920, 60, 3840, 2100, 0)
 
 
+def current_desktop():
+    return int(prop(None, '_NET_CURRENT_DESKTOP').split()[-1])
+
+
 def focus(area):
     move(area[0] + 300, 240, .1)
     desktop = 9 if area == right else 0
-    if int(prop(None, '_NET_CURRENT_DESKTOP').split()[-1]) != desktop:
+    if current_desktop() != desktop:
         mod('period')
-    until(lambda: int(prop(None, '_NET_CURRENT_DESKTOP').split()[-1]) == desktop)
+    until(lambda: current_desktop() == desktop)
 
 
-def window(area, clash=False):
-    focus(area)
+def window(area=None, clash=False):
+    if area is not None:
+        focus(area)
+    x = area[0] + 90 if area else 90
     lib.XCreateSimpleWindow.restype = c.c_ulong
-    win = lib.XCreateSimpleWindow(d, lib.XDefaultRootWindow(d), area[0]+90, 120,
+    win = lib.XCreateSimpleWindow(d, lib.XDefaultRootWindow(d), x, 120,
                                   900, 640, 0, 0, 0x444444)
     if clash:
         pair = b'com.follow.clash\0Com.follow.clash\0'
@@ -148,3 +155,55 @@ until(lambda: active() == hex(app))
 assert log.read_text() == 'FlClash 0\n'
 expect(app, (2811, 425, 2048, 1360, 5), 4)
 print('PASS: FlClash launches through PATH, then focuses its existing window across tags')
+
+
+def focus_monitor(name='right'):
+    tool = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])/'lib/debian-desktop/desktop-randr'
+    subprocess.run([tool, '--focus-monitor', name], check=True, timeout=3)
+
+
+# Distinct non-default tags make a workspace reset visible on either monitor.
+mod('2')
+until(lambda: current_desktop() == 10)
+focus(left)
+mod('3')
+until(lambda: current_desktop() == 2)
+inner = window()
+expect(inner, left, 1)
+pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
+move(360, 230)
+focus_monitor('missing')
+assert pointer.get_position()[1:] == (360, 230)
+button(1, 1)
+try:
+    focus_monitor()
+    assert pointer.get_position()[1:] == (360, 230)
+finally:
+    button(1, 0)
+assert active() == hex(inner) and current_desktop() == 2
+
+# No client to enter on the right. Verify dwm's selection without focus()'s
+# keyboard fallback, then map a plain window whose initial coordinates are left.
+focus_monitor()
+assert pointer.get_position()[1:] == (3840, 1080)
+until(lambda: current_desktop() == 10)
+# Leave the pointer over empty root on the right and move keyboard focus
+# back to the left. Only the synthetic EnterNotify can restore it here.
+move(2500, 470)
+mod('comma')
+until(lambda: current_desktop() == 2 and active() == hex(inner))
+focus_monitor()
+assert pointer.get_position()[1:] == (2500, 470)
+until(lambda: current_desktop() == 10)
+outer = window()
+expect(outer, right, 1)
+move(360, 230)
+until(lambda: current_desktop() == 2 and active() == hex(inner))
+focus_monitor()
+until(lambda: current_desktop() == 10 and active() == hex(outer))
+assert pointer.get_position()[1:] == (3840, 1080)
+expect(inner, left, 1)
+expect(outer, right, 1)
+move(360, 230)
+until(lambda: current_desktop() == 2 and active() == hex(inner))
+print('PASS: focus monitor on empty and occupied tags, no-op guards and manual return')

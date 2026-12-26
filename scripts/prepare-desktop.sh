@@ -55,6 +55,8 @@ desktop_runtime=(
     # python3 用于通过 mpv IPC 精确停止壁纸，不影响其他视频播放器。
     python3
     util-linux
+    # KVM 切回时用 pgrep 查找本会话的锁屏进程，解锁后再交接外屏焦点。
+    procps
     # 用户级瞬态服务让视频在启动命令退出后持续播放。
     systemd
     # 保留 Debian i3lock 包提供的 /etc/pam.d/i3lock；实际界面由用户级

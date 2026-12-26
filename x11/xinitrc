@@ -23,6 +23,16 @@ fi
 monitor_position=${1:-right}
 "$desktop/x11/setup-monitors.sh" "$monitor_position" || exit $?
 
+# dwm selects its initial monitor from the pointer. Position it before clients
+# choose their scale and before dwm scans any windows already on the desktop.
+direct_kvm=0
+if [ -f "$HOME/.local/share/debian-desktop/kvm/direct-hdmi" ] &&
+    [ "${KVM_FOLLOW:-1}" != 0 ]; then
+    direct_kvm=1
+    "$prefix/lib/debian-desktop/desktop-randr" --focus-monitor HDMI-0 ||
+        printf '%s\n' '外屏暂不可用，保留当前指针位置' >&2
+fi
+
 # 本机代理由 FlClash 管理；会话启动时不自动拉起旧 Mihomo。
 # 让 dwm 及其启动的应用使用现有的本机代理端口。
 export http_proxy="http://127.0.0.1:7890"
@@ -131,6 +141,12 @@ if [ -x "$watcher" ]; then
     mkdir -p "${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop"
     "$watcher" "$monitor_position" </dev/null \
         >"${XDG_CACHE_HOME:-"$HOME/.cache"}/debian-desktop/displays.log" 2>&1 &
+fi
+
+# 仅在本机选择直连接线后监听 KVM。下方 exec dwm 保留此 PID，退出时监听随之结束。
+if [ "$direct_kvm" = 1 ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    /usr/bin/python3 -B "$desktop/x11/kvm_follow.py" "$$" </dev/null \
+        >"$XDG_RUNTIME_DIR/dwm-kvm.log" 2>&1 &
 fi
 
 # startx 不处理 XDG 自启动项。只启动用户已启用的 FlClash，异步等待顶栏。

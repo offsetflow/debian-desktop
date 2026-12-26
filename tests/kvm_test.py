@@ -1,5 +1,5 @@
 """Synthetic display data. Never start X or read a real panel serial number."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
@@ -95,7 +95,103 @@ class Launcher(unittest.TestCase):
         self.home = Path(tmp.name).resolve()
         self.entry = self.home/'.xserverrc'
         self.edid, self.conf = server.files(self.home)
+        self.direct = self.conf.with_name('direct-hdmi')
+        self.saved = self.conf.with_name('direct-hdmi.inactive')
+        self.helper = server.installed_x11(self.home)/'kvm_follow.py'
         self.addCleanup(os.umask, os.umask(0o077))
+
+    def select(self, mode):
+        with patch.object(Path, 'home', return_value=self.home), redirect_stdout(StringIO()), \
+                patch.object(server.subprocess, 'check_output', side_effect=AssertionError):
+            server.main([mode])
+
+    @patch.object(server, 'supported', return_value=True)
+    def test_switch_preserves_profile_and_reuses_marker(self, supported):
+        server.install(self.home, original())
+        baseline = [(p.stat().st_ino, p.read_bytes()) for p in (self.edid, self.conf)]
+        self.helper.parent.mkdir(parents=True)
+        self.helper.touch()
+        for _ in range(2):
+            self.select('--via-kvm')
+            self.assertEqual(server.options(self.home), ['-config', str(self.conf)])
+            self.select('--direct')
+            self.select('--direct')
+            self.assertEqual(self.direct.read_bytes(), b'direct\n')
+            self.assertEqual(self.direct.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(self.saved.exists())
+            self.assertEqual(server.options(self.home), [])
+            args = [':0', 'vt1', '-keeptty']
+            with patch.object(Path, 'home', return_value=self.home), \
+                    patch.object(sys, 'argv', [str(self.entry)]), \
+                    patch.object(os, 'execv', side_effect=SystemExit) as run, self.assertRaises(SystemExit):
+                server.main(args)
+            run.assert_called_once_with('/usr/bin/X', ['/usr/bin/X', '-nolisten', 'tcp', *args])
+            inode = self.direct.stat().st_ino
+            self.select('--via-kvm')
+            self.assertFalse(self.direct.exists())
+            self.assertEqual(self.saved.stat().st_ino, inode)
+            self.assertEqual(server.options(self.home), ['-config', str(self.conf)])
+        self.assertEqual(self.entry.resolve(), server.ENTRY)
+        self.assertEqual([(p.stat().st_ino, p.read_bytes()) for p in (self.edid, self.conf)], baseline)
+
+    @patch.object(server, 'supported', return_value=True)
+    def test_requires_managed_entry_supported_release_and_valid_backup(self, supported):
+        self.edid.parent.mkdir(parents=True)
+        self.edid.write_bytes(kvm.profile(original()))
+        self.conf.write_text(server.XORG.format(edid=self.edid))
+        with self.assertRaises(ValueError):
+            self.select('--direct')
+        self.entry.symlink_to(server.ENTRY)
+        with self.assertRaises(ValueError):
+            self.select('--direct')
+        self.helper.parent.mkdir(parents=True)
+        self.helper.touch()
+        supported.return_value = False
+        with self.assertRaises(ValueError):
+            self.select('--direct')
+        supported.return_value = True
+        self.edid.write_bytes(original())
+        with self.assertRaises(ValueError):
+            self.select('--direct')
+        self.assertFalse(self.direct.exists())
+        self.edid.write_bytes(kvm.profile(original()))
+        self.select('--direct')
+        self.conf.write_text('foreign')
+        with self.assertRaises(ValueError):
+            self.select('--via-kvm')
+        self.assertTrue(self.direct.is_file())
+        self.assertEqual(self.conf.read_text(), 'foreign')
+        self.assertEqual(server.options(self.home), [])
+
+    @patch.object(server, 'supported', return_value=True)
+    def test_foreign_marker_stays_in_place(self, supported):
+        server.install(self.home, original())
+        self.helper.parent.mkdir(parents=True)
+        self.helper.touch()
+        self.direct.write_text('mine')
+        self.assertEqual(server.options(self.home), [])
+        for mode in ('--direct', '--via-kvm'):
+            with self.assertRaises(ValueError):
+                self.select(mode)
+        self.assertEqual(self.direct.read_text(), 'mine')
+        self.direct.write_bytes(b'direct\n')
+        self.saved.write_bytes(b'direct\n')
+        with self.assertRaises(ValueError):
+            self.select('--via-kvm')
+        self.assertTrue(self.direct.is_file() and self.saved.is_file())
+
+    @patch.object(server, 'supported', return_value=True)
+    def test_symlink_cannot_select_or_overwrite(self, supported):
+        server.install(self.home, original())
+        self.helper.parent.mkdir(parents=True)
+        self.helper.touch()
+        self.direct.symlink_to(self.helper)
+        self.assertEqual(server.options(self.home), ['-config', str(self.conf)])
+        for mode in ('--direct', '--via-kvm'):
+            with self.assertRaises(ValueError):
+                self.select(mode)
+        self.assertTrue(self.direct.is_symlink())
+        self.assertEqual(self.helper.read_bytes(), b'')
 
     @patch.object(server, 'supported', return_value=True)
     def test_install_repeatedly_and_start(self, supported):

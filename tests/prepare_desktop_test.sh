@@ -76,6 +76,7 @@ for package_name in \
     binutils \
     python3-gi \
     python3-gi-cairo \
+    procps \
     gir1.2-gtk-3.0 \
     fcitx5-chinese-addons \
     fcitx5-config-qt \
