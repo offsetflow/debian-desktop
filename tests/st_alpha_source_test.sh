@@ -4,7 +4,7 @@ set -eu
 ST_DIR=${1:-suckless/st}
 PICOM_CONF=${2:-picom/picom.conf}
 
-# 字体渲染细节交给系统 Fontconfig，st 只固定字体与像素尺寸。
+# 字体匹配交给系统 Fontconfig，st 在高 DPI 屏上单独选择灰度抗锯齿。
 font_pattern='JetBrains Mono:pixelsize=16'
 grep -Fq "static char *font = \"$font_pattern\";" "$ST_DIR/config.def.h"
 

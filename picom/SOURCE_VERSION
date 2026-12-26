@@ -1,5 +1,5 @@
 Upstream: https://github.com/madkoding/lumen-wm
 Revision: 50a1934a3bb79a5a54c9cbfe709cec3ad3cf3129
 Source: subprojects/picom (12.5), subprojects/test.h
-Local changes: dwm motion, frame rendering, glass, shadows and transitions
+Local changes: dwm motion, frame rendering, glass, shadows, transitions and unbiased dithering
 Shared header: vendor/lumen/include/picom/dwm-motion.h

@@ -4,7 +4,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from input import Gdk, active, button, c, d, lib, mod, move, out, prop, root, until, wait
+from input import Gdk, active, button, c, d, lib, mod, move, out, prop, root, until, wait, windows
+from gi.repository import GdkX11
 
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
@@ -86,6 +87,63 @@ def request(win, w, h):
     wait(.15)
 
 
+def check_terminal_fonts():
+    # A late Fontconfig rule mimics the desktop's RGB preference in the private HOME.
+    config = home / 'st-rgb.conf'
+    config.write_text('''<fontconfig><include>/etc/fonts/fonts.conf</include>
+        <match target="font"><edit name="rgba" mode="assign"><const>rgb</const></edit>
+        <edit name="antialias" mode="assign"><bool>true</bool></edit></match></fontconfig>''')
+    sample = '\033[?25l' + '\r\n'.join(
+        f'\033[0;{style};97;40mAeWm中文' for style in ('0', '1', '3', '1;3'))
+    focus(left)
+    proc = subprocess.Popen(['st', '-e', '/bin/sh', '-c', 'printf %s "$1"; exec sleep 120',
+                             'sh', sample], env=dict(os.environ, FONTCONFIG_FILE=str(config),
+                                                     LC_ALL='C.UTF-8'))
+    until(lambda: windows('st'), 5)
+    win = int(windows('st')[0][0], 16)
+    # Read the client's opaque black/white text directly, before blur or transitions.
+    surface = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), win)
+
+    def sample_pixels(size, expected=None):
+        until(lambda: f'base size: {size} by {size}' in prop(win, 'WM_NORMAL_HINTS'), 5)
+        hints = prop(win, 'WM_NORMAL_HINTS')
+        cw, ch = map(int, re.search(r'resize increment: (\d+) by (\d+)', hints).groups())
+        pixels = []
+
+        def painted():
+            img = Gdk.pixbuf_get_from_window(surface, size//2, size//2, 8*cw, 4*ch)
+            if not img:
+                return False
+            data = img.get_pixels()
+            stride, channels = img.get_rowstride(), img.get_n_channels()
+            pixels.clear()
+            for row in range(4):
+                for col in (0, 4):  # Latin and fallback must both have antialiased strokes.
+                    start = row*ch*stride + col*cw*channels
+                    block = [data[i:i+3] for y in range(start, start+ch*stride, stride)
+                             for i in range(y, y+4*cw*channels, channels)]
+                    if not any(45 < p[0] < 220 for p in block):
+                        return False
+                    pixels.extend(block)
+            return pixels == expected if expected is not None else True
+
+        until(painted, 5)
+        return pixels
+
+    baseline = sample_pixels(16)
+    assert any(max(p)-min(p) > 8 for p in baseline), 'no RGB control glyphs'
+    send(win, left, right, 1)
+    high = sample_pixels(32)
+    assert all(max(p)-min(p) <= 1 for p in high), 'colored edge on HiDPI'
+    send(win, right, left, 1)
+    sample_pixels(16, baseline)
+    focus(left)
+    mod('Shift_L', 'c')
+    proc.wait(timeout=5)
+    print('PASS: st RGB / grayscale / RGB, regular, bold, italic and CJK fallback')
+
+
+check_terminal_fonts()
 a = window(right)
 b = window(left)
 expect(a, right, 1)

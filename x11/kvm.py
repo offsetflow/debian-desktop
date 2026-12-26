@@ -8,6 +8,10 @@ CTA60 = bytes.fromhex('08e80030f2705a80b0588a00')
 CAPS = bytes.fromhex(
     '020338f14b101f0413031201055f606123090701830100006d030c0020003878'
     '201060030201e305c200e6060501606048e200e7e30f0007')
+# HDMI 2 direct retains the HDMI Forum block missing behind the DHK1202G.
+DIRECT_CAPS = bytes.fromhex(
+    '020340f14b101f0413031201055f606123090701830100006d030c0020003878'
+    '20106003020167d85dc401788000e305c200e6060501606048e200e7e30f0007')
 # Remove VIC 97 from the ordinary video block, cap TMDS at 300 MHz and
 # advertise 97 only in the YCbCr 4:2:0 video block. Keep the other timings.
 CAPS420 = bytes.fromhex(
@@ -45,19 +49,25 @@ def edid(block):
 
 
 def tested_mode(text):
-    """A rounded 60.00 Hz also describes the black-screen 533.28 MHz mode."""
+    """Only use the 60 Hz timing verified for this particular signal path."""
     block = hdmi(text)
-    if not matches(edid(block), CTA60, CAPS420):
+    data = edid(block)
+    if matches(data, ORIGINAL, DIRECT_CAPS):
+        clock, horizontal, vertical = '533.280', (3888, 3920, 4000), (2163, 2168, 2222)
+    elif matches(data, CTA60, CAPS420):
+        clock, horizontal, vertical = '594.000', (4016, 4104, 4400), (2168, 2178, 2250)
+    else:
         return ''
     lines = block.splitlines()
     for index, line in enumerate(lines[:-2]):
         mode = re.fullmatch(r'\s+3840x2160(?:_60(?:_\d+)?)? \((0x[\da-fA-F]+)\)'
-                            r'\s+594\.000MHz \+HSync \+VSync(?:\s+(?:\*current|\+preferred))*\s*', line)
-        if not mode:
+                            r'\s+(\d+\.\d+)MHz \+HSync \+VSync(?:\s+(?:\*current|\+preferred))*\s*', line)
+        if not mode or mode[2] != clock:
             continue
-        h, v = lines[index+1:index+3]
-        if (re.match(r'\s+h:\s+width\s+3840\s+start\s+4016\s+end\s+4104\s+total\s+4400\b', h)
-                and re.fullmatch(r'\s+v:\s+height\s+2160\s+start\s+2168\s+end\s+2178\s+total\s+2250'
-                                 r'\s+clock\s+60\.00Hz\s*', v)):
+        sync = r'\s+start\s+(\d+)\s+end\s+(\d+)\s+total\s+(\d+)\b'
+        h = re.match(r'\s+h:\s+width\s+3840' + sync, lines[index+1])
+        v = re.fullmatch(r'\s+v:\s+height\s+2160' + sync + r'\s+clock\s+60\.00Hz\s*', lines[index+2])
+        if (h and v and tuple(map(int, h.groups())) == horizontal
+                and tuple(map(int, v.groups())) == vertical):
             return mode[1]
     return ''

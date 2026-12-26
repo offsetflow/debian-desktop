@@ -930,11 +930,31 @@ xgeommasktogravity(int mask)
 	return SouthEastGravity;
 }
 
+/* Apply after Fontconfig's final font rules, including missing-glyph matches.
+ * Xft takes ownership of the matched pattern only on success. */
+static XftFont *
+xopenfont(FcPattern *match)
+{
+	XftFont *opened;
+
+	if (!match)
+		return NULL;
+	if (hidpi) {
+		FcPatternDel(match, FC_RGBA);
+		FcPatternAddInteger(match, FC_RGBA, FC_RGBA_NONE);
+		FcPatternDel(match, FC_ANTIALIAS);
+		FcPatternAddBool(match, FC_ANTIALIAS, FcTrue);
+	}
+	opened = XftFontOpenPattern(xw.dpy, match);
+	if (!opened)
+		FcPatternDestroy(match);
+	return opened;
+}
+
 int
 xloadfont(Font *f, FcPattern *pattern)
 {
 	FcPattern *configured;
-	FcPattern *match;
 	FcResult result;
 	XGlyphInfo extents;
 	int wantattr, haveattr;
@@ -951,15 +971,9 @@ xloadfont(Font *f, FcPattern *pattern)
 	FcConfigSubstitute(NULL, configured, FcMatchPattern);
 	XftDefaultSubstitute(xw.dpy, xw.scr, configured);
 
-	match = FcFontMatch(NULL, configured, &result);
-	if (!match) {
+	f->match = xopenfont(FcFontMatch(NULL, configured, &result));
+	if (!f->match) {
 		FcPatternDestroy(configured);
-		return 1;
-	}
-
-	if (!(f->match = XftFontOpenPattern(xw.dpy, match))) {
-		FcPatternDestroy(configured);
-		FcPatternDestroy(match);
 		return 1;
 	}
 
@@ -1389,8 +1403,7 @@ xmakeglyphfontspecs(XftGlyphFontSpec *specs, const Glyph *glyphs, int len, int x
 				frc = xrealloc(frc, frccap * sizeof(Fontcache));
 			}
 
-			frc[frclen].font = XftFontOpenPattern(xw.dpy,
-					fontpattern);
+			frc[frclen].font = xopenfont(fontpattern);
 			if (!frc[frclen].font)
 				die("XftFontOpenPattern failed seeking fallback font: %s\n",
 					strerror(errno));

@@ -63,7 +63,7 @@ def parse_with_rates(text):
                 if progressive_4k and rate and rate[1] == '59.94':
                     current.safe = mode
                 mode = None
-    # Prefer the verified override regardless of RandR's mode order. Keep
+    # Prefer the verified direct or KVM timing regardless of mode order. Keep
     # the existing 59.94 Hz fallback for every other EDID and timing.
     hdmi = outputs.get('HDMI-0')
     if hdmi and hdmi.connected:
@@ -95,8 +95,8 @@ def layout(outputs, side, fallback=False):
             args += ['--output', external.name, '--off']
         return args
 
-    # VX2479 advertises an unsafe RGB mode. Never let --auto or nearest-rate
-    # matching select it, even before the driver's mode list is complete.
+    # The VX2479's preferred RGB timing can go black behind the KVM. Never
+    # use --auto or nearest-rate matching, even while modes are populating.
     r7000 = internal.name == 'DP-2' and internal.width in (0, 1920)
     guarded = external.name == 'HDMI-0' or (external.name.startswith('HDMI-') and external.uhd)
     mode_id = external.safe

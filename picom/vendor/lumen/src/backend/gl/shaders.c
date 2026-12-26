@@ -294,10 +294,10 @@ const char dither_glsl[] = GLSL(330,
 		return bayer32;
 	}
 	vec4 dither(vec4 c, vec2 coord) {
-		vec4 residual = mod(c, 1.0 / 255.0);
-		residual = min(residual, vec4(1.0 / 255.0) - residual);
-		vec4 dithered = vec4(greaterThan(residual, vec4(1.0 / 65535.0)));
-		return vec4(c + dithered * bayer(coord) / 255.0);
+		// Use the midpoints of all 256 thresholds. Quantize once here so
+		// framebuffer rounding cannot add half a level to translucent pixels.
+		float threshold = bayer(coord) + 0.5 / 256.0;
+		return floor(c * 255.0 + threshold) / 255.0;
 	}
 );
 // clang-format on

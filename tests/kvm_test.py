@@ -36,6 +36,17 @@ MODE = '''  3840x2160 (0x4b2) 594.000MHz +HSync +VSync *current +preferred
         v: height 2160 start 2168 end 2178 total 2250           clock  60.00Hz
 '''
 FALLBACK = MODE.replace('0x4b2', '0x77').replace('594.000', '593.410').replace('60.00Hz', '59.94Hz')
+DIRECT = '''  3840x2160 (0x2cd) 533.280MHz +HSync +VSync +preferred
+        h: width  3840 start 3888 end 3920 total 4000 skew    0 clock 133.32KHz
+        v: height 2160 start 2163 end 2168 total 2222           clock  60.00Hz
+'''
+
+
+def direct():
+    data = bytearray(original())
+    data[130] += 8
+    data[166:166] = bytes.fromhex('67d85dc401788000')
+    return checksums(data[:256])
 
 
 def screen(data, modes=MODE+FALLBACK):
@@ -46,6 +57,31 @@ def screen(data, modes=MODE+FALLBACK):
 
 
 class Profile(unittest.TestCase):
+    def test_direct_60_and_kvm_60_are_not_interchangeable(self):
+        data = direct()
+        for modes in (DIRECT, MODE+FALLBACK+DIRECT, DIRECT+FALLBACK+MODE):
+            text = screen(data, modes)
+            self.assertEqual(kvm.tested_mode(text), '0x2cd')
+            self.assertIn('0x2cd', monitors.layout(monitors.parse(text), 'right'))
+            active = text.replace('+1920+0 (0x4b2)', '+1920+0 (0x2cd)')
+            self.assertEqual(monitors.layout(monitors.parse(active), 'right'), [])
+        self.assertEqual(kvm.tested_mode(screen(kvm.profile(original()), DIRECT+MODE)), '0x4b2')
+        with self.assertRaises(ValueError):
+            kvm.profile(data)
+
+    def test_unverified_direct_timing_keeps_fallback(self):
+        data = direct()
+        changed = bytearray(data)
+        changed[172] ^= 1
+        text = screen(data, DIRECT+FALLBACK)
+        for invalid in (screen(original(), DIRECT+FALLBACK), screen(data, MODE+FALLBACK),
+                        screen(checksums(changed), DIRECT+FALLBACK), screen(changed, DIRECT+FALLBACK),
+                        text.replace('533.280', '533.281'), text.replace('3888', '3889'),
+                        text.replace('2222', '2223'), text.replace('60.00Hz', '60.01Hz'),
+                        text.replace('+preferred', 'Interlace', 1), text.replace('+VSync', '-VSync', 1)):
+            with self.subTest(invalid=invalid[-400:]):
+                self.assertEqual(monitors.parse(invalid)['HDMI-0'].safe, '0x77')
+
     def test_only_the_measured_capabilities(self):
         data = original()
         p = kvm.profile(data)

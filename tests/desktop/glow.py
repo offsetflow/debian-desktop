@@ -67,8 +67,16 @@ def check():
         sides = [(x-1, y+100, -1,0), (x+width+6, y+100, 1,0),
                  (x+120, y-1,0,-1), (x+120,y+height+6,0,1)]
         for x0,y0,dx,dy in sides:
-            samples=[rgb(x0+i*dx,y0+i*dy)[2] for i in range(11)]
+            # One full Bayer period along each straight edge. Adjacent pixels
+            # may differ by one code value, but the mean must still decay
+            # monotonically and every pixel past the cutoff must be black.
+            samples = []
+            for i in range(11):
+                band = [rgb(x0+i*dx+j*abs(dy), y0+i*dy+j*abs(dx))[2] for j in range(16)]
+                assert max(band) - min(band) <= 1, band
+                samples.append(sum(band)/len(band))
             print('float',samples)
+            assert any(not value.is_integer() for value in samples), 'no sub-level shading'
             assert 44 <= samples[0] <= 57 and samples[0] > max(previous[0])
             assert samples==sorted(samples,reverse=True)
             assert max(samples[8:])==0
