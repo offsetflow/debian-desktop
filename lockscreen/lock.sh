@@ -34,6 +34,7 @@ ring=$((unit * 3 / 1080))
 [ "$status_size" -ge 13 ] || status_size=13
 [ "$ring" -ge 2 ] || ring=2
 export LC_ALL=zh_CN.UTF-8
+export DWM_LOCK_MOTION=1
 exec "$locker" "$@" \
     --nofork --ignore-empty-password --force-clock --indicator \
     --show-failed-attempts --refresh-rate=1 \
@@ -44,7 +45,7 @@ exec "$locker" "$@" \
     --time-color=F4FAFFFF --date-color=C7E7FFFF \
     --timeoutline-color=06122540 --timeoutline-width=1.15 \
     --ind-pos="x+w/2:y+h*0.59" --radius="$radius" --ring-width="$ring" \
-    --inside-color=0B213726 --ring-color=57B7FFD9 \
+    --inside-color=092B427A --ring-color=6EDEFFF0 \
     --line-color=00000000 --separator-color=00000000 \
     --keyhl-color=EDFAFFFF --bshl-color=FFB688FF \
     --insidever-color=0A84FF40 --ringver-color=9AE5FFFF \

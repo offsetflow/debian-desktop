@@ -1,7 +1,45 @@
+diff --git a/i3lock.c b/i3lock.c
+index ebc3216..6dad6d5 100644
+--- a/i3lock.c
++++ b/i3lock.c
+@@ -2777,4 +2777,5 @@ int main(int argc, char *argv[]) {
+     /* Open the fullscreen window, already with the correct pixmap in place */
+     win = open_fullscreen_window(conn, screen, color);
++    lumen_lock_init();
+
+     xcb_pixmap_t pixmap = create_bg_pixmap(conn, win, last_resolution, color);
+@@ -2855,4 +2856,5 @@ int main(int argc, char *argv[]) {
+      * file descriptor becomes readable). */
+     ev_invoke(main_loop, xcb_check, 0);
++    lumen_lock_enter(main_loop);
+
+     if (show_clock || bar_enabled || slideshow_enabled) {
+@@ -2873,4 +2875,5 @@ int main(int argc, char *argv[]) {
+     if (pam_cleanup) {
+         pam_end(pam_handle, PAM_SUCCESS);
++        lumen_lock_success();
+     }
+ #endif
+diff --git a/unlock_indicator.c b/unlock_indicator.c
+index 9978a89..4e21cca 100644
 --- a/unlock_indicator.c
 +++ b/unlock_indicator.c
-@@ -1042,10 +1042,18 @@
-             draw_data.greeter_text.x = 0;
+@@ -764,4 +764,6 @@ static void draw_elements(cairo_t *const ctx, DrawData const *const draw_data) {
+ }
+
++#include "lumen-indicator.h"
++
+ /*
+  * Renders the lock screen on the provided drawable with the given resolution.
+@@ -1024,4 +1026,7 @@ void render_lock(uint32_t *resolution, xcb_drawable_t drawable) {
+     te_expr *te_greeter_y_expr = compile_expression("--greeterpos", greeter_y_expr, vars, vars_size);
+
++    head_count = 0;
++    if (xr_screens <= 0 || xr_screens > (int)(sizeof heads / sizeof heads[0]))
++        animated = entering = false;
+     if (xr_screens > 0) {
+         if (screen_number < 0 || screen_number > xr_screens) {
+@@ -1043,8 +1048,16 @@ void render_lock(uint32_t *resolution, xcb_drawable_t drawable) {
              draw_data.greeter_text.y = 0;
 
 -            width = xr_resolutions[current_screen].width / scaling_factor;
@@ -22,14 +60,36 @@
 +            screen_y = xr_resolutions[current_screen].y / screen_scale;
              draw_data.screen_x = screen_x;
              draw_data.screen_y = screen_y;
-             draw_data.indicator_x = te_eval(te_ind_x_expr);
-@@ -1107,8 +1115,8 @@
-             DEBUG("Layout at %fx%f on screen %d\n", draw_data.keylayout_text.x, draw_data.keylayout_text.y, current_screen + 1);
+@@ -1108,6 +1121,6 @@ void render_lock(uint32_t *resolution, xcb_drawable_t drawable) {
              DEBUG("Status at %fx%f on screen %d\n", draw_data.status_text.x, draw_data.status_text.y, current_screen + 1);
              DEBUG("Mod at %fx%f on screen %d\n", draw_data.mod_text.x, draw_data.mod_text.y, current_screen + 1);
 -            // scale_draw_data(&draw_data, scaling_factor);
-             draw_elements(ctx, &draw_data);
+-            draw_elements(ctx, &draw_data);
++            draw_head(ctx, &draw_data, xr_resolutions[current_screen], screen_scale);
 +            cairo_restore(ctx);
          }
      } else {
-         /* We have no information about the screen sizes/positions, so we just
+@@ -1277,4 +1290,5 @@ void draw_image(uint32_t* root_resolution, cairo_surface_t *img, cairo_t* xcb_ct
+  */
+ void redraw_screen(void) {
++    stop_dial();
+     DEBUG("redraw_screen(unlock_state = %d, auth_state = %d) @ [%lu]\n", unlock_state, auth_state, (unsigned long)time(NULL));
+     xcb_pixmap_t pixmap = create_bg_pixmap(conn, win, last_resolution, color);
+@@ -1284,4 +1298,5 @@ void redraw_screen(void) {
+     xcb_free_pixmap(conn, pixmap);
+     xcb_flush(conn);
++    start_dial();
+ }
+
+diff --git a/unlock_indicator.h b/unlock_indicator.h
+index 8a16ec1..a4eec44 100644
+--- a/unlock_indicator.h
++++ b/unlock_indicator.h
+@@ -68,4 +68,7 @@ void draw_image(uint32_t* resolution, cairo_surface_t* img, cairo_t* xcb_ctx);
+ void init_colors_once(void);
+ void redraw_screen(void);
++void lumen_lock_init(void);
++void lumen_lock_enter(struct ev_loop *loop);
++void lumen_lock_success(void);
+ void clear_indicator(void);
+ void start_time_redraw_timeout(void);

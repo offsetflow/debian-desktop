@@ -248,6 +248,8 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 
 - 在桌面执行 `./scripts/check.sh --desktop` 核对入口、依赖和顶栏动态库。用 `readlink /proc/$(pgrep -u "$USER" -x dwm | head -1)/exe` 核对实际运行的窗口管理器。当前窗口可通过 `xprop _DWM_LUMEN_V1 _DWM_LUMEN_CLIENT_V1` 点击检查。
 - `Alt + Shift + L` 手动锁屏和 `xss-lock` 挂起保护共用本次登录的 `lock-screen`。登录时异步预热背景。挂起时只读缓存，缓存不可用则采用深蓝底。密码验证由 i3lock-color 和系统 PAM 完成。
+- 锁屏先完整覆盖桌面并取得键鼠控制，再用 580 毫秒依次显示时钟、日期和锁形图标。输入时立即切换到原生按键反馈。验证期间仅刷新圆环，失败时显示原有错误提示。只有 PAM 成功并完成清理后才播放 960 毫秒的解锁动画，先画出对勾并完整停留 480 毫秒，两圈柔光依次向外扩散。随后合成器用 160 毫秒淡出最后一帧。双屏使用同一时间进度，分别按内屏和 4K 屏的实际比例绘制。
+- `make test` 使用离屏 Cairo 验证图标、旋转和波纹。构建后可运行 `make test-desktop DESKTOP_TESTS="lock lock-dual lock-hidpi sleep fallback"` 检查锁屏覆盖、淡入和挂起交接。真实密码验证仅由用户在本机进行。
 - `lock-screen --preview "$HOME/.cache/lock-preview.png"` 只输出拼接后的双屏背景。时钟、日期和输入反馈由锁屏程序实时绘制。
 - 查看 `~/.cache/picom/picom.log`、`~/.cache/polybar/<显示器名>.log` 和 `~/.cache/polybar/details.log`。设置了 XDG 缓存目录时按该路径查找。
 

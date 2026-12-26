@@ -194,8 +194,8 @@ case "${1:-}" in
             build-essential ca-certificates git curl pkg-config jq ripgrep lua5.4
             python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 neovim zsh
             dbus-x11 cava xvfb xauth libxtst6 x11-xserver-utils x11-utils
-            # 文件关联与锁屏预览测试，包含 SVG 解码器和 ffprobe。
-            xdg-utils ffmpeg librsvg2-2
+            # 文件关联、锁屏背景和光圈逐帧测试，以及合成器的 Pixman 几何测试。
+            xdg-utils ffmpeg librsvg2-2 libcairo2-dev libpixman-1-dev
             libx11-dev libxrandr-dev libxext-dev libxnvctrl-dev libxcb-randr0-dev
             # 自动识别测试需要真实的 GTK4、Qt5、Qt6 ELF 依赖。
             libgtk-4-1 libqt5gui5t64 libqt6gui6 procps file util-linux dbus-daemon

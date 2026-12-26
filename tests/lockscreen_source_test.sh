@@ -54,6 +54,12 @@ if grep -Fq 'strftime' "$renderer"; then
 fi
 grep -Fq 'gblur=sigma=' "$renderer"
 grep -Fq 'os.umask(0o077)' "$renderer"
+grep -Fxq 'export DWM_LOCK_MOTION=1' "$lock_script"
+
+# Pure Cairo: exercise the same success artwork without a lock window or PAM.
+cc -std=gnu11 -O2 -Wall -Wextra -Werror "$repo_dir/tests/lock_motion_test.c" \
+    $(pkg-config --cflags --libs cairo) -lm -o "$tmp_dir/lock-motion"
+"$tmp_dir/lock-motion"
 
 preview="$tmp_dir/preview.png"
 mkdir -p "$tmp_dir/bin"

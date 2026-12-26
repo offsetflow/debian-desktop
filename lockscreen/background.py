@@ -57,12 +57,6 @@ def overlay(rects, width, height, unit):
           <rect width="{w}" height="{h}" fill="url(#vignette)"/>
           <g transform="translate({w/2} {h*.59}) scale({unit/1080 * (1.5 if uhd(w, h) else 1)})">
             <circle r="114" fill="url(#aura)"/>
-            <circle r="60" fill="none" stroke="#8DCCFF" stroke-opacity=".22" stroke-width="1"/>
-            <g fill="none" stroke="#E3F6FF" stroke-linecap="round" stroke-width="3.4">
-              <path d="M -11 -3 V -10 A 11 11 0 0 1 11 -10 V -3"/>
-              <rect x="-17" y="-4" width="34" height="25" rx="6"/>
-              <path d="M 0 6 L 0 12"/>
-            </g>
           </g>
         </g>''')
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">

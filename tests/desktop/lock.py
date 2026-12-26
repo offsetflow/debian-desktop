@@ -3,8 +3,9 @@ import os
 from pathlib import Path
 import select
 import subprocess
+import time
 
-from input import combo, out, shot, until, wait, windows
+from input import Gdk, combo, out, root, shot, until, wait, windows
 
 mode = os.environ['LAB_DETAILS']
 home = Path.home()
@@ -13,6 +14,34 @@ prefix = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])
 program = prefix/'bin/lock-screen'
 assert program.resolve() == Path(os.environ['FIXTURE_REPO'])/'lockscreen/lock.sh'
 cache = Path(os.environ['XDG_RUNTIME_DIR'])/'dwm-lumen-lock/wallpaper.png'
+
+
+def check_clock_fade():
+    # Sample only the clock strip. The bright stroke intensity survives slight
+    # vertical motion, antialiasing and changes to the actual minute displayed.
+    assert (root.get_width(), root.get_height()) == (1280, 800)
+    samples = []
+    middle = None
+    deadline = time.monotonic() + 1.2
+    while time.monotonic() < deadline:
+        frame = Gdk.pixbuf_get_from_window(root, 400, 160, 480, 150)
+        red = frame.get_pixels()[::frame.get_n_channels()]
+        level = sorted(red)[-128]
+        samples.append(level)
+        if 130 <= level <= 215 and middle is None:
+            middle = frame
+        wait(.014)
+
+    # Require more than a single jump from wallpaper to a finished clock.
+    # Use ranges rather than expecting the compositor to deliver a fixed FPS.
+    print('Clock stroke levels', list(dict.fromkeys(samples)), flush=True)
+    assert middle is not None, 'missing intermediate clock frame'
+    middle.savev(str(out/'clock-fading.png'), 'png', [], [])
+    assert min(samples[-3:]) >= 230 and max(samples[-3:])-min(samples[-3:]) <= 6
+    assert any(130 <= a < b-12 and b <= 225
+               for i,a in enumerate(samples) for b in samples[i+1:]), 'clock jumped to full brightness'
+    print('PASS: clock fades in and settles at full brightness')
+
 
 if mode != 'fallback':
     subprocess.run([program, '--preview', out/'backdrop.png'], check=True)
@@ -33,8 +62,11 @@ if mode == 'sleep':
     print('PASS: installed locker closed the inherited sleep descriptor')
 else:
     combo('Alt_L', 'Shift_L', 'l')
-until(lambda: windows('i3lock'), 5)
-wait(.8)
+until(lambda: windows('i3lock'), 8)
+if mode == 'lock':
+    check_clock_fade()
+else:
+    wait(1.2)
 img = shot('lock')
 w, h = img.get_width(), img.get_height()
 assert windows('i3lock')[0][3:] == (0, 0, w, h)
@@ -61,7 +93,7 @@ for center, height, scale in heads:
                 if any(data[y*stride+x*channels] > 202
                        for y in range(int(height*.20),int(height*.388)))]
         clock_widths.append(max(cols)-min(cols)+1)
-        # The ring is rendered by i3lock, the central lock by the background renderer.
+        # i3lock draws both the ring and its central lock at the per-head scale.
         cy = round(height*.59)
         radii = [x for x in range(30,92)
                  if data[cy*stride+(center+x)*channels+2] > 185]
