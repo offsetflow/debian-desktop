@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT/'.build/reports'
 USER = pwd.getpwuid(os.getuid()).pw_name
-DEFAULT = 'release transfer brightness apps hidpi panels portal quit chrome'.split()
+DEFAULT = 'release motion transfer brightness apps hidpi panels portal quit chrome'.split()
 DESKTOP = set(DEFAULT + 'details dual grid stress glow opening meter cava lock lock-dual lock-hidpi sleep fallback'.split())
 
 

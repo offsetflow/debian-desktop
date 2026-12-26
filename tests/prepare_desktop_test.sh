@@ -68,6 +68,7 @@ for package_name in \
     xdg-desktop-portal \
     xdg-desktop-portal-gtk \
     libx11-dev \
+    libxi-dev \
     libxcb-sync-dev \
     librsvg2-2 \
     polybar \

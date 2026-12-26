@@ -19,6 +19,10 @@ struct dwm_pose {
 	double x, y, width, height, alpha;
 };
 
+enum dwm_curve {
+	DWM_EASE, DWM_REBOUND, DWM_EXCHANGE, DWM_OVERVIEW
+};
+
 enum dwm_shadow {
 	DWM_SHADOW_DEFAULT, DWM_SHADOW_TILE, DWM_SHADOW_FLOAT, DWM_SHADOW_COUNT
 };
@@ -34,9 +38,10 @@ struct dwm_motion {
 	int64_t focus_start;
 	float focus, focus_from;
 	enum dwm_shadow shadow;
-	bool styled, focused, fading, glass, lightweight, parked;
+	bool styled, focused, fading, glass, lightweight;
 	int duration;
-	bool seen, leaving, clamp, elastic, dragging, transformed;
+	enum dwm_curve curve;
+	bool seen, leaving, clamp, dragging, transformed;
 };
 
 void dwm_read_hint(struct session *ps, struct win *w);

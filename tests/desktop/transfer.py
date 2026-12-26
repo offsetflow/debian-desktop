@@ -215,9 +215,12 @@ expect(app, (2811, 425, 2048, 1360, 5), 4)
 print('PASS: FlClash launches through PATH, then focuses its existing window across tags')
 
 
-def focus_monitor(name='right'):
+def focus_monitor(name='right', report=False):
     tool = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])/'lib/debian-desktop/desktop-randr'
-    subprocess.run([tool, '--focus-monitor', name], check=True, timeout=3)
+    args = [tool, '--focus-monitor', name]
+    if report:
+        args.append('--report')
+    return subprocess.check_output(args, text=True, timeout=3).split()
 
 
 # Distinct non-default tags make a workspace reset visible on either monitor.
@@ -230,11 +233,11 @@ inner = window()
 expect(inner, left, 1)
 pointer = Gdk.Display.get_default().get_default_seat().get_pointer()
 move(360, 230)
-focus_monitor('missing')
+assert not focus_monitor('missing', report=True)
 assert pointer.get_position()[1:] == (360, 230)
 button(1, 1)
 try:
-    focus_monitor()
+    assert not focus_monitor(report=True)
     assert pointer.get_position()[1:] == (360, 230)
 finally:
     button(1, 0)
@@ -262,6 +265,90 @@ until(lambda: current_desktop() == 10 and active() == hex(outer))
 assert pointer.get_position()[1:] == (3840, 1080)
 expect(inner, left, 1)
 expect(outer, right, 1)
-move(360, 230)
-until(lambda: current_desktop() == 2 and active() == hex(inner))
+
+
+def check_pointer(win, desktop, x, y):
+    child, root_id = c.c_ulong(), c.c_ulong()
+    coords = [c.c_int() for _ in range(5)]
+    assert lib.XQueryPointer(d, lib.XDefaultRootWindow(d), c.byref(root_id), c.byref(child),
+                             *(c.byref(v) for v in coords))
+    # XQueryPointer finds the client below the pulse only with an empty input shape.
+    assert child.value == win and active() == hex(win) and current_desktop() == desktop
+    assert pointer.get_position()[1:] == (x, y)
+
+
+def ring_visible():
+    capture = Gdk.pixbuf_get_from_window(root, 1920, 300, 123, 240)
+    buf = capture.get_pixels()
+    return sum(buf[i+2] > 170 and buf[i+1] > 140 and buf[i+2]-buf[i] > 55
+               for i in range(0, len(buf)-2, 2*capture.get_n_channels())) > 50
+
+
+# The warp above may trigger an automatic pulse. Establish the right-hand
+# monitor and let that pulse finish before testing the independent KVM helper.
+move(2800, 700, .15)
+until(lambda: not windows('LumenPointer'), 3)
+until(lambda: Gdk.pixbuf_get_from_window(root, 1924, 420, 1, 1).get_pixels()[:3] == b'DDD', 5)
+assert not ring_visible()
+move(1923, 420, .15)
+assert not windows('LumenPointer'), 'same-monitor motion triggered a pulse'
+bounds = focus_monitor(report=True)
+assert bounds == ['1920', '0', '3840', '2160', '2'], bounds
+helper = Path(os.environ['DEBIAN_DESKTOP_ROOT'])/'x11/kvm_follow.py'
+with subprocess.Popen(['/usr/bin/python3', '-B', helper, '--rings', str(os.getpid()), *bounds]) as pulse:
+    until(lambda: windows('LumenPointer'))
+    popup, = windows('LumenPointer')
+    assert popup[3:] == (1920, 300, 123, 240), popup
+    check_pointer(outer, 10, 1923, 420)
+    until(ring_visible, 2)
+    assert pulse.wait(timeout=3) == 0
+until(lambda: not windows('LumenPointer') and not ring_visible(), 3)
+print('PASS: HiDPI pointer rings stay on one monitor, pass through input and disappear')
+
+
+def cross_monitor(win, desktop, x, y, size):
+    def blue_rings():
+        # A ray from the cursor on the solid grey client crosses two blue arcs.
+        row = Gdk.pixbuf_get_from_window(root, x, y, size//2, 1)
+        data = row.get_pixels()
+        blue = [data[i+2]-data[i] > 25 and data[i+2] > 105
+                for i in range(0, len(data)-2, row.get_n_channels())]
+        return sum(b and not a for a, b in zip([False] + blue, blue))
+
+    lib.XSelectInput(d, win, 1 << 2)  # ButtonPressMask on our test client.
+    move(x, y)
+    until(lambda: windows('LumenPointer'))
+    popup, = windows('LumenPointer')
+    assert popup[3:] == (x-size//2, y-size//2, size, size), popup
+    check_pointer(win, desktop, x, y)
+    until(lambda: blue_rings() == 2)
+    button(1, 1)
+    button(1, 0)
+    event = (c.c_long * 24)()  # XEvent
+    assert lib.XCheckTypedWindowEvent(d, win, 4, c.byref(event)), 'click did not reach client'
+    check_pointer(win, desktop, x, y)
+    until(lambda: not windows('LumenPointer') and not blue_rings(), 3)
+
+
+cross_monitor(inner, 2, 360, 230, 120)
 print('PASS: focus monitor on empty and occupied tags, no-op guards and manual return')
+cross_monitor(outer, 10, 3200, 780, 240)
+print('PASS: automatic pointer rings in both directions, exact scale, click-through and cleanup')
+
+# A brief excursion across the seam is not a handoff. On a deliberate
+# crossing, move the existing cue instead of starting a second animation.
+move(1918, 460, .015)
+move(1922, 460, .18)
+assert not windows('LumenPointer')
+move(420, 400)
+until(lambda: windows('LumenPointer'))
+ring, = windows('LumenPointer')
+move(920, 500)
+until(lambda: any(w[0] == ring[0] and w[3:] == (860, 440, 120, 120)
+                  for w in windows('LumenPointer')))
+move(1980, 460)
+until(lambda: any(w[0] != ring[0] and w[3:] == (1920, 340, 180, 240)
+                  for w in windows('LumenPointer')))
+assert len(windows('LumenPointer')) == 1
+until(lambda: not windows('LumenPointer'))
+print('PASS: seam debounce, pointer tracking and one clipped cue on reversal')

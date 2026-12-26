@@ -1802,16 +1802,22 @@ restack(Monitor *m)
 {
 	Client *c;
 	XEvent ev;
-	XWindowChanges wc;
+	/* Keep the real destination under the backdrop while its card returns.
+	 * Raising a floating client above the overview would obscure that flight. */
+	XWindowChanges wc = { .stack_mode = Below, .sibling = overviewtransition ? overviewwin : None };
 
 	drawbar(m);
 	if (!m->sel)
 		return;
-	if (m->sel->isfloating || !m->lt[m->sellt]->arrange)
-		XRaiseWindow(dpy, m->sel->win);
+	if (m->sel->isfloating || !m->lt[m->sellt]->arrange) {
+		if (wc.sibling)
+			XConfigureWindow(dpy, m->sel->win, CWSibling|CWStackMode, &wc);
+		else
+			XRaiseWindow(dpy, m->sel->win);
+	}
 	if (m->lt[m->sellt]->arrange) {
-		wc.stack_mode = Below;
-		wc.sibling = m->barwin;
+		if (m->barwin)
+			wc.sibling = m->barwin;
 		for (c = m->stack; c; c = c->snext)
 			if (!c->isfloating && ISVISIBLE(c)) {
 				if (wc.sibling)

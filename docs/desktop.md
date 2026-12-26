@@ -41,7 +41,7 @@ make doctor JSON=1
 | `suckless/st/`、`suckless/dmenu/` | 终端和启动器，分别维护各自的 `config.def.h` | 同一安装脚本，新开窗口生效 |
 | `picom/picom.conf`、`picom/vendor/lumen/` | 合成配置、Lumen 源码和着色器。版本记录在 `picom/SOURCE_VERSION` | 改源码才需运行 `scripts/install-picom.sh`，下次登录加载 |
 | `polybar/` | 双屏启动、布局、日历、通知中心、设备控制和提示 | 下次启动顶栏 |
-| `polybar/widgets/`、`polybar/fonts/` | 主屏拖动换位、工作区预览、音乐卡片、频谱和私有字体 | 改 `xpanel.c` 时运行 `scripts/install-polybar.sh`，下次启动顶栏加载 |
+| `polybar/widgets/`、`polybar/fonts/` | 主屏拖动换位、跨屏光圈、工作区预览、音乐卡片、频谱和私有字体 | 改 `xpanel.c` 或 `motion.c` 时运行 `scripts/install-polybar.sh`，下次启动顶栏加载 |
 | `dunst/dunstrc` | 通知外观和历史。音量、亮度提示不进入历史 | 在桌面执行 `dunst/launch.sh` 重载 |
 | `lockscreen/` | `lock.sh` 调用 i3lock-color，`background.py` 只生成模糊背景 | 下次锁屏 |
 | `cava/` | 全屏冰蓝频谱、音源选择和退出时还原终端 | 下次运行 `cava-music` |
@@ -54,6 +54,14 @@ make doctor JSON=1
 
 拖动变形和关闭消散时，Lumen 合并新旧画面的覆盖范围，给变形和粒子位移留出边界。缺少可用的历史画面时仍会整屏重绘。消散复用粒子参数和网格缓冲区，粒子数量、轨迹和时长保持不变。窗口总览和顶栏预览会批量发送 XCB 请求，再收取各窗口的结果。
 
+### 窗口换位和工作区动效
+
+dwm 立即提交布局，Lumen 在同一帧时钟上绘制过渡。快捷键和鼠标输入不等待动画结束。
+
+- `Alt + Enter` 提升主窗口，或在平铺、网格中拖动换位。两个位置分离时，窗口在 240 毫秒内交错移动。焦点窗口略微上浮，另一个窗口缩小后归位。调整分隔线仍沿用普通布局过渡。
+- `Alt + 数字` 和顶栏切换工作区时，进入与离开的窗口按标签方向移动各自宽度的 22% 和 15%，在 220 毫秒内缩放和渐隐渐显。两边共有的窗口只响应布局变化。反向切换从当前画面接续。
+- `Alt + A` 打开当前屏幕的总览，缩略图从窗口所在位置缩放到卡片，其他工作区的窗口原地显现。`Tab` 的选中放大独立于 230 毫秒的进出动画。`Enter` 选中后回到目标布局，`Esc` 取消。合成器配置的退场时间须覆盖卡片回程，以保留缩略图。
+
 ## 4K 外屏和 1080p 内屏
 
 - R7000 通过胜为 DHK1202G 接优派 VX2479-4K-HD 时，RGB 60 Hz 曾持续黑屏。启用下方专用配置后，外屏以 **3840×2160、60.000 Hz、YCbCr 4:2:0 有限范围** 工作。内屏保持 1920×1080。4:2:0 会降低彩色细线和文字边缘的色彩分辨率。
@@ -64,6 +72,8 @@ make doctor JSON=1
 - 这台外屏的顶栏 100% 对应校正后的最高亮度，`xrandr` 读到约 0.93。滚轮每次调节 5 个百分点，保留中性灰。直接用 `xrandr --brightness` 会覆盖曲线，曾导致外屏发绿。在仓库根目录执行 `/usr/bin/python3 -B x11/hdmi_levels.py reset` 可临时还原，执行 `/usr/bin/python3 -B x11/hdmi_levels.py apply` 可重新启用。通过 `polybar/launch.sh` 启动时也会按输出条件自动检查。手动修改后可单击亮度图标刷新读数。
 - 内屏与 4K 屏的终端字号分别是 16px 和 32px，正常平铺蓝框分别为 3px 和 5px，间距为 5px 和 8px，顶栏总高为 40px 和 60px。st 读取 dwm 的工作区域，跨屏时保留用户的相对缩放。高 DPI 时普通、粗斜体和中文回退字体统一用灰度抗锯齿，移回普通 DPI 时恢复系统字体配置。dmenu 跟随启动屏幕，宽度分别为 680px 和 1360px。锁屏使用仓库补丁 `lockscreen/per-monitor.patch` 分屏绘制日期、时间和指示环，安装脚本在临时目录内应用补丁，不修改认证逻辑。
 
+鼠标从任一屏移入另一屏并停留约 65 毫秒后，指针周围显示 750 毫秒的蓝色双环。动画跟随鼠标，按目标屏倍率绘制，限制在目标屏内，点击可穿透。同屏移动、快速掠过接缝、单屏和锁屏时不触发。主屏顶栏通过 XInput2 接收移动通知，合并频繁事件，空闲时不轮询鼠标。
+
 ### R7000 直连优派，键鼠随胜为 KVM 切换
 
 1. 台式机同时接胜为原装线的 USB 和 HDMI 两个插头，线的另一端接 KVM 输入。用普通 HDMI 线把 KVM OUT 接到优派 HDMI 1。
@@ -73,6 +83,8 @@ make doctor JSON=1
 登录后 `x11/kvm_follow.py` 监听 USB 设备接入和断开事件。它识别本机共用的 Prolific 集线器、2.4G 键盘和雷蛇鼠标，检查内置键盘及显示器型号。切到台式机时，笔记本通过 DPMS 短暂熄屏，优派自动寻找 HDMI 1。切回笔记本时 KVM 停止输出台式机画面，笔记本立即亮屏，优派回到 HDMI 2。笔记本内屏也会熄灭，联动触发的熄屏最长约 15 秒，原有锁屏和休眠策略继续生效。
 
 使用直连配置进入图形桌面或从 Windows 切回时，鼠标和操作焦点优先落在 HDMI-0。鼠标原先在内屏时会移到外屏中心，已在外屏则保留位置。两屏各自的工作区和现有窗口不动。普通新窗口跟随当前操作屏，应用自己的窗口定位规则仍然有效。切换时已锁屏会等解锁后再交接。单屏、拖动中或布局重叠时跳过。手动移回内屏可正常使用，不会持续拉回。开机自检和文字登录不受影响。
+
+KVM 切回并完成外屏交接后也会出现同款双环。登录和跳过交接时不显示光圈。KVM 提示由短时进程绘制，不阻塞键鼠切换，顶栏收到提示后更新鼠标所在屏幕，避免下次移动时重复提示。
 
 更换键鼠接收器或集线器时先核对 USB 型号。启动时键鼠在 Windows 上、单独拔出接收器或内置键盘掉线时，不触发新的熄屏。可查 `$XDG_RUNTIME_DIR/dwm-kvm.log`。临时跳过外屏定位与监听用 `KVM_FOLLOW=0 startx`。要恢复两台视频都经过 KVM 的旧接线，运行 `./x11/kvm_xserver.py --via-kvm`，退出图形会话、恢复旧接线，再运行 `startx`。
 
@@ -239,7 +251,7 @@ Debian 13 的 Fcitx5 5.1.12 在主屏上以全局 DPI 为基准。仓库里的 `
 
 ```bash
 make verify
-make test-desktop DESKTOP_TESTS="release transfer brightness apps hidpi panels portal quit chrome"
+make test-desktop DESKTOP_TESTS="release motion transfer brightness apps hidpi panels portal quit chrome"
 make test-desktop DESKTOP_TESTS="details dual grid stress glow opening meter cava"
 make test-desktop DESKTOP_TESTS="lock lock-dual lock-hidpi sleep fallback"
 ```

@@ -52,14 +52,14 @@ static pose_t zoom(pose_t p, double scale) {
 }
 
 static void transition(struct win *w, pose_t from, pose_t to, int64_t now,
-                       int ms, bool clip, bool elastic, const char *reason) {
+                       int ms, bool clip, enum dwm_curve curve, const char *reason) {
 	struct dwm_motion *m = &w->dwm;
 	m->duration = ms;
 	m->start_ms = now;
 	m->from = m->pose = from;
 	m->to = to;
 	m->clamp = clip;
-	m->elastic = elastic;
+	m->curve = curve;
 	log_debug("dwm motion %#x %s %dms (%.0f,%.0f %.0fx%.0f) -> (%.0f,%.0f %.0fx%.0f)",
 	          win_id(w), reason, ms, from.x, from.y, from.width, from.height,
 	          to.x, to.y, to.width, to.height);
@@ -78,7 +78,10 @@ static void advance(struct dwm_motion *m, int64_t now) {
 	double s = 1 - t;
 	// Ease out, with a bounded rebound for resize and return to tiling.
 	double k = 1 - s*s*s;
-	if (m->elastic) {
+	if (m->curve == DWM_EXCHANGE || m->curve == DWM_OVERVIEW) {
+		// Give large changes in size a gentler start than a pure translation.
+		k = t + t*t*s;
+	} else if (m->curve == DWM_REBOUND) {
 		k += 0.9 * t*s*s;
 		// Cap every edge's overshoot, including on an ultrawide screen.
 		double dx = m->to.x - m->from.x, dy = m->to.y - m->from.y;
@@ -94,6 +97,13 @@ static void advance(struct dwm_motion *m, int64_t now) {
 	    .height = m->from.height + (m->to.height - m->from.height) * k,
 	    .alpha = m->from.alpha + (m->to.alpha - m->from.alpha) * t*t*(3 - 2*t),
 	};
+	if (m->curve == DWM_EXCHANGE) {
+		// Focus is delivered asynchronously. Follow its blend through the
+		// crossing rather than freezing the old selection on the first frame.
+		double depth = 4 * k * (1 - k);
+		m->pose = zoom(m->pose, 1 - depth * (0.085 - 0.060 * m->focus));
+		m->pose.y += (0.025 - 0.037 * m->focus) * depth * m->pose.height;
+	}
 }
 
 static void snap(struct dwm_motion *m, pose_t box) {
@@ -107,29 +117,62 @@ static void snap(struct dwm_motion *m, pose_t box) {
 static pose_t card_anchor(struct session *ps, struct dwm_motion *m, pose_t tile) {
 	struct wm_ref *ref = m->hint.client ? wm_find(ps->wm, m->hint.client) : NULL;
 	struct win *source = ref ? wm_ref_deref(ref) : NULL;
-	if (source && source->state == WSTATE_MAPPED &&
-	    !(source->dwm.hint.flags & DWM_HIDDEN) && source->g.x + source->widthb > 0) {
-		pose_t p = bounds(source);
-		p.alpha = 0.22;
-		return p;
+	if (source && source->state == WSTATE_MAPPED && !(source->dwm.hint.flags & DWM_HIDDEN)) {
+		// Opening mid-swap starts where the client is being drawn. On return
+		// the new arrangement is authoritative, including a change of tag.
+		pose_t p = !m->leaving && source->dwm.duration ? source->dwm.pose : bounds(source);
+		struct ibox area = m->hint.area;
+		if (p.x + p.width > area.origin.x && p.x < area.origin.x + area.size.width &&
+		    p.y + p.height > area.origin.y && p.y < area.origin.y + area.size.height) {
+			return p;
+		}
 	}
-	tile = zoom(tile, 0.84);
-	tile.y += 18;
+	tile = zoom(tile, 0.80);
+	tile.y += tile.height * 0.08;
 	tile.alpha = 0;
 	return tile;
 }
 
+// Selection runs independently of the flight. Cycling with Tab cannot cancel
+// the zoom or restart all the thumbnails from their destination rectangles.
+static pose_t card_pose(const struct dwm_motion *m) {
+	return m->leaving ? m->pose : zoom(m->pose, 1.0 + 0.04 * m->focus);
+}
+
 static void card_update(struct session *ps, struct win *w, pose_t box, int64_t now) {
 	struct dwm_motion *m = &w->dwm;
-	pose_t target = m->hint.flags & DWM_SELECTED ? zoom(box, 1.04) : box;
 	if (!m->seen) {
-		transition(w, card_anchor(ps, m, box), target, now, 220, true, false, "overview-in");
+		transition(w, card_anchor(ps, m, box), box, now, 230, true, DWM_OVERVIEW, "overview-in");
 	} else if (w->state != WSTATE_MAPPED && !m->leaving) {
+		pose_t from = card_pose(m);
 		m->leaving = true;
-		transition(w, m->pose, card_anchor(ps, m, box), now, 210, true, false, "overview-out");
-	} else if (!m->leaving && ((m->hint.flags ^ m->prev.flags) & DWM_SELECTED)) {
-		transition(w, m->pose, target, now, 125, true, false, "hover");
+		transition(w, from, card_anchor(ps, m, box), now, 230, true, DWM_OVERVIEW, "overview-out");
 	}
+}
+
+static bool changed_slot(pose_t a, pose_t b) {
+	// Non-overlapping tiles, not a divider resize or a new column width.
+	return a.x + a.width <= b.x || b.x + b.width <= a.x ||
+	       a.y + a.height <= b.y || b.y + b.height <= a.y;
+}
+
+static void change_tag(struct win *w, pose_t box, int64_t now) {
+	struct dwm_motion *m = &w->dwm;
+	bool hidden = m->hint.flags & DWM_HIDDEN;
+	int direction = m->hint.flags & DWM_BACKWARD ? -1 : 1;
+	pose_t from = m->pose, to = box;
+	// Never interpolate the parked X coordinate. Move a fraction of each
+	// window, not an entire 4K head. A reversal inherits the in-flight alpha.
+	if (hidden) {
+		to = zoom(m->actual, 0.94);
+		to.x -= direction * m->actual.width * 0.15;
+		to.alpha = 0;
+	} else if (!m->duration) {
+		from = zoom(box, 0.92);
+		from.x += direction * box.width * 0.22;
+		from.alpha = 0;
+	}
+	transition(w, from, to, now, 220, true, DWM_EASE, hidden ? "tag-out" : "tag-in");
 }
 
 static void update_window(struct session *ps, struct win *w, int64_t now) {
@@ -141,6 +184,12 @@ static void update_window(struct session *ps, struct win *w, int64_t now) {
 	bool was_hidden = m->prev.flags & DWM_HIDDEN;
 	bool crossed = !ivec2_eq(h.area.origin, m->prev.area.origin);
 	advance(m, now);
+	// dwm publishes the new tag before moving the client. If they straddle
+	// a frame, keep the previous hint until the real destination arrives.
+	if (was_hidden && !hidden && w->state == WSTATE_MAPPED &&
+	    h.kind != DWM_NONE && box.x + box.width <= 0) {
+		return;
+	}
 
 	// End a drag by letting the mesh settle at the same coordinate. A new
 	// non-interactive change must stop both the mesh and its trailing glide.
@@ -159,20 +208,7 @@ static void update_window(struct session *ps, struct win *w, int64_t now) {
 	           (h.flags & DWM_QUIET) || h.kind == DWM_MOVE) {
 		snap(m, box);
 	} else if (hidden != was_hidden) {
-		// showhide parks windows at -2*width. Never interpolate that coordinate.
-		// Both sets move together; crop each layer at this monitor's work area.
-		double slide = (h.flags & DWM_BACKWARD ? -1 : 1) * h.area.size.width;
-		pose_t from = m->pose, to = box;
-		if (hidden) {
-			to = zoom(m->actual, 0.966);
-			to.x -= slide;
-			to.alpha = 0;
-		} else if (!m->duration) {
-			from = zoom(box, 0.966);
-			from.x += slide;
-			from.alpha = 0.35;
-		}
-		transition(w, from, to, now, 200, true, false, hidden ? "tag-out" : "tag-in");
+		change_tag(w, box, now);
 	} else if (hidden) {
 		if (!m->duration) {
 			snap(m, box);
@@ -184,17 +220,20 @@ static void update_window(struct session *ps, struct win *w, int64_t now) {
 		double dy = fmax(-12, fmin(12, (m->actual.height - box.height) * 0.22));
 		p.width = fmax(1, p.width + dx);
 		p.height = fmax(1, p.height + dy);
-		transition(w, p, box, now, 90, false, true, "resize");
+		transition(w, p, box, now, 90, false, DWM_REBOUND, "resize");
 	} else if (moved) {
 		if (m->prev.kind == DWM_FLOAT && !crossed &&
 		    (h.kind == DWM_TILE || h.kind == DWM_GRID || h.kind == DWM_MONOCLE)) {
-			transition(w, m->pose, box, now, 230, true, true, "retile");
+			transition(w, m->pose, box, now, 230, true, DWM_REBOUND, "retile");
 		} else if (m->prev.kind == DWM_MOVE || m->prev.kind == DWM_RESIZE) {
 			snap(m, box);
+		} else if (!crossed && m->prev.kind == h.kind &&
+		           (h.kind == DWM_TILE || h.kind == DWM_GRID) && changed_slot(m->actual, box)) {
+			transition(w, m->pose, box, now, 240, true, DWM_EXCHANGE, "swap");
 		} else if (crossed || h.kind != DWM_FLOAT) {
 			int ms = crossed ? 210 : h.kind == DWM_GRID ? 220 :
 			         h.kind == DWM_MONOCLE ? 200 : 180;
-			transition(w, m->pose, box, now, ms, false, false,
+			transition(w, m->pose, box, now, ms, false, DWM_EASE,
 			           crossed ? "transfer" : "layout");
 		} else {
 			snap(m, box);
@@ -254,17 +293,19 @@ static void update_style(struct session *ps, struct win *w, int64_t now) {
 	bool styled = normal && (w->g.border_width > 0 || m->glass);
 	// Reverse mid-transition from the currently visible color. Hidden clients
 	// never request frames solely to animate a border nobody can see.
-	if (!styled || !m->styled || (m->hint.flags & DWM_HIDDEN) ||
+	bool card = kind == DWM_CARD && w->a.override_redirect;
+	bool focused = card ? (m->hint.flags & DWM_SELECTED) != 0 : w->is_focused;
+	if ((!card && (!styled || !m->styled)) || (m->hint.flags & DWM_HIDDEN) ||
 	    (m->prev.flags & DWM_HIDDEN) || ps->first_frame) {
-		m->focused = w->is_focused;
+		m->focused = focused;
 		m->focus = m->focused ? 1.0f : 0.0f;
 		m->fading = false;
 	} else {
 		focus_step(m, now);
-		if (m->focused != w->is_focused) {
+		if (m->focused != focused) {
 			m->focus_from = m->focus;
 			m->focus_start = now;
-			m->focused = w->is_focused;
+			m->focused = focused;
 			m->fading = true;
 			log_debug("dwm focus %#x 120ms %.2f -> %d", win_id(w), m->focus, m->focused);
 		}
@@ -292,7 +333,7 @@ void dwm_apply(const struct win *w, struct layer *layer) {
 	if (!m->transformed || !w->widthb || !w->heightb) {
 		return;
 	}
-	pose_t p = m->pose;
+	pose_t p = m->hint.kind == DWM_CARD ? card_pose(m) : m->pose;
 	layer->window.origin = (ivec2){.x = (int)round(p.x), .y = (int)round(p.y)};
 	layer->scale = (vec2){.x = p.width / w->widthb, .y = p.height / w->heightb};
 	if (layer->options.shadow) {

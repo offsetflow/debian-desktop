@@ -131,6 +131,8 @@ suckless_headers=(
     libx11-dev
     libxft-dev
     libxinerama-dev
+    # 顶栏通过 XInput2 的鼠标移动通知识别跨屏，不在空闲时轮询。
+    libxi-dev
     # GTK3 Portal 和应用分屏缩放模块的编译头文件，包含音量面板所需的 GLib、GIO。
     libgtk-3-dev
     libxrender-dev

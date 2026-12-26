@@ -6,7 +6,7 @@ mode=${1:-details}
 case $mode in
     hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|chrome) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
-    release|details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
+    release|motion|details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then

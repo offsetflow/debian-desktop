@@ -234,10 +234,26 @@ class Focus(unittest.TestCase):
         self.locker = self.stub(k, 'locker_pid', None)
         self.display = self.stub(k, 'direct_display', True)
         self.query = self.stub(k, 'query', 'Active=yes\nLockedHint=no')
+        self.indicator = self.stub(k, 'show_pointer', None)
         env = patch.dict(os.environ, XDG_SESSION_ID='3', DEBIAN_DESKTOP_PREFIX='/fixture')
         env.start()
         self.addCleanup(env.stop)
-        self.target = call('/fixture/lib/debian-desktop/desktop-randr', '--focus-monitor', 'HDMI-0')
+        self.cmd = ('/fixture/lib/debian-desktop/desktop-randr', '--focus-monitor', 'HDMI-0')
+        self.target = call(*self.cmd, '--report')
+
+    def test_login_and_initial_focus_have_no_indicator(self):
+        self.focus.request(0)
+        self.focus.tick(1)
+        self.query.assert_called_with(*self.cmd)
+        self.indicator.assert_not_called()
+
+    def test_skipped_handoff_has_no_indicator(self):
+        self.query.side_effect = ['Active=yes\nLockedHint=no', 'outputs', '']
+        self.focus.update('away', 0)
+        self.focus.update('debian', 1)
+        self.focus.tick(2)
+        self.query.assert_called_with(*self.cmd, '--report')
+        self.indicator.assert_not_called()
 
     def stub(self, obj, name, result):
         ctx = patch.object(obj, name, return_value=result, create=True)
@@ -249,43 +265,49 @@ class Focus(unittest.TestCase):
             self.focus.update(state, 1)
             self.focus.tick(2)
         self.query.assert_not_called()
+        self.query.side_effect = ['Active=yes\nLockedHint=no', 'outputs', '1920 0 3840 2160 2\n']
         self.focus.update('debian', 3)
         self.focus.tick(4)
         self.focus.update('debian', 5)
         self.focus.tick(6)
         self.assertEqual(self.query.call_args_list.count(self.target), 1)
+        self.indicator.assert_called_once_with(42, '1920 0 3840 2160 2')
 
     def test_defer_to_locker_exit_then_login_hint(self):
         self.locker.return_value = 81
         pidfd = self.stub(os, 'pidfd_open', 123)
         close = self.stub(os, 'close', None)
-        self.focus.request(1)
+        self.focus.update('away', 0)
+        self.focus.update('debian', 1)
         self.focus.tick(2)
         self.focus.tick(80)
         self.query.assert_not_called()
         pidfd.assert_called_once_with(81)
         self.poll.register.assert_called_once_with(123, k.selectors.EVENT_READ)
         self.locker.return_value = None
-        self.focus.request(81)
+        self.focus.request(81, indicate=self.focus.indicate)
         close.assert_called_once_with(123)
         self.query.return_value = 'Active=yes\nLockedHint=yes'
         self.focus.tick(81.2)
         self.assertNotIn(self.target, self.query.call_args_list)
-        self.query.return_value = 'Active=yes\nLockedHint=no'
+        self.indicator.assert_not_called()
+        self.query.side_effect = ['Active=yes\nLockedHint=no', 'outputs', '0 0 3840 2160 2\n']
         self.focus.tick(81.7)
         self.assertEqual(self.query.call_args_list.count(self.target), 1)
+        self.indicator.assert_called_once_with(42, '0 0 3840 2160 2')
 
     def test_away_again_before_unlock_cancels(self):
         self.locker.return_value = 81
         self.stub(os, 'pidfd_open', 123)
         close = self.stub(os, 'close', None)
-        self.focus.request(1)
+        self.focus.request(1, indicate=True)
         self.focus.tick(2)
         self.focus.update('away', 3)
         self.focus.tick(6)
         self.poll.unregister.assert_called_once_with(123)
         close.assert_called_once_with(123)
         self.query.assert_not_called()
+        self.indicator.assert_not_called()
 
     def test_recheck_usb_session_and_output_before_focus(self):
         for state, info, direct in (('away', 'Active=yes\nLockedHint=no', True),
@@ -295,11 +317,12 @@ class Focus(unittest.TestCase):
             self.usb.return_value = state
             self.query.return_value = info
             self.display.return_value = direct
-            self.focus.request(0)
+            self.focus.request(0, indicate=True)
             self.focus.tick(.2)
             self.focus.tick(4)
             self.assertIsNone(self.focus.deadline)
             self.assertNotIn(self.target, self.query.call_args_list)
+            self.indicator.assert_not_called()
 
 
 if __name__ == '__main__':

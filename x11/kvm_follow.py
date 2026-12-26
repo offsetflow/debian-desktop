@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import kvm
@@ -125,22 +126,49 @@ def locker_pid(owner):
     return int(proc.stdout)
 
 
+def rings(owner, left, top, width, height, scale):
+    """Use the same passive surface as manual crossings, even without Polybar."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'polybar/widgets'))
+    from glass import Gtk, pointer
+    from layout import Box
+    from pointer_rings import Rings, supported
+
+    area = Box(left, top, width, height)
+    if not supported() or locker_pid(owner) is not None:
+        return
+    x, y = pointer()
+    if area.contains(x, y):
+        popup = Rings(area, scale, x, y)
+        popup.connect('destroy', lambda *_: Gtk.main_quit())
+        Gtk.main()
+
+
+def show_pointer(owner, bounds):
+    # Reap the child without blocking USB events or loading GTK in the watcher.
+    cmd = [sys.executable, '-B', __file__, '--rings', str(owner), *bounds.split()]
+    env = dict(os.environ, GDK_BACKEND='x11', GDK_SCALE='1')
+    threading.Thread(target=subprocess.run, args=(cmd,), kwargs={'env': env}, daemon=True).start()
+
+
 class ExternalFocus:
     """One handoff per KVM return. Wait for an existing locker without polling."""
     def __init__(self, owner, poll, initial):
         self.owner, self.poll = owner, poll
         self.locker = self.deadline = None
         self.away = initial == 'away'
+        self.indicate = False
 
     def cancel(self):
         self.deadline = None
+        self.indicate = False
         if self.locker is not None:
             self.poll.unregister(self.locker)
             os.close(self.locker)
             self.locker = None
 
-    def request(self, now):
+    def request(self, now, indicate=False):
         self.cancel()
+        self.indicate = indicate
         self.deadline = now + .15
         self.until = now + 3
 
@@ -148,7 +176,7 @@ class ExternalFocus:
         if state != 'debian':
             self.cancel()
         if state == 'debian' and self.away:
-            self.request(now)
+            self.request(now, indicate=True)
         # A receiver may enumerate before its partner. A controller fault, on
         # the other hand, must never arm an automatic focus change.
         if state != 'partial':
@@ -182,7 +210,14 @@ class ExternalFocus:
                 self.deadline = now + .4
             return
         prefix = Path(os.environ.get('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local')
-        query(str(prefix/'lib/debian-desktop/desktop-randr'), '--focus-monitor', 'HDMI-0')
+        cmd = (str(prefix/'lib/debian-desktop/desktop-randr'), '--focus-monitor', 'HDMI-0')
+        if self.indicate:
+            bounds = query(*cmd, '--report').strip()
+            if not bounds:
+                return
+            show_pointer(self.owner, bounds)
+        else:
+            query(*cmd)
         print('KVM focus HDMI-0', flush=True)
 
 
@@ -219,7 +254,7 @@ def watch(pid, focus_now=False):
                 if key.fd == owner:
                     return
                 if key.fd == focus.locker:
-                    focus.request(time.monotonic())
+                    focus.request(time.monotonic(), indicate=focus.indicate)
                     continue
                 try:
                     data, (sender, _) = events.recvfrom(8192)
@@ -248,6 +283,9 @@ def stop(*_):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--rings']:
+        rings(*map(int, sys.argv[2:]))
+        sys.exit(0)
     marker = kvm_xserver.files(Path.home())[1].with_name(kvm_xserver.DIRECT)
     if (kvm_xserver.regular(marker) and marker.read_bytes() == kvm_xserver.MARKER
             and kvm_xserver.supported(Path.home())):

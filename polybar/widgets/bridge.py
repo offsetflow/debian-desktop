@@ -49,7 +49,7 @@ class Panel:
         self.bar = bar
         self.lib = ct.CDLL(str(LIB))
         self.lib.panel_clients.argtypes = [ct.POINTER(ct.c_uint32),ct.c_int,ct.POINTER(Client)]
-        for name in ['panel_ready','panel_close','panel_end','panel_swap','panel_switch']:
+        for name in ['panel_ready','panel_close','panel_end','panel_swap','panel_switch','motion_close']:
             getattr(self.lib, name).restype = None
         esc = keycode(Gdk.KEY_Escape)
         if not (esc and bar):

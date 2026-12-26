@@ -15,7 +15,7 @@ awk '/window_type = .tooltip./ { tip = 1 }
      /}/ { tip = 0 }
      END { exit !found }' "$conf"
 if grep -q 'geometry-change' "$conf"; then exit 1; fi
-for cls in DwmOverviewBackdrop DwmOverviewCard LumenWorkspace LumenPlayer LumenDrop i3lock; do
+for cls in DwmOverviewBackdrop DwmOverviewCard LumenWorkspace LumenPlayer LumenDrop LumenPointer i3lock; do
     grep -Fq "'$cls'" "$conf"
 done
 # 粒子只在关闭时启用，打开和隐藏有各自的动效。

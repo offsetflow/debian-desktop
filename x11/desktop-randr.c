@@ -76,7 +76,7 @@ static int idle_pointer(const xcb_query_pointer_reply_t *p, xcb_window_t root)
     return p->same_screen && p->root == root && !(p->mask & buttons);
 }
 
-static int focus_monitor(xcb_connection_t *c, const xcb_screen_t *s, const char *name)
+static int focus_monitor(xcb_connection_t *c, const xcb_screen_t *s, const char *name, int report)
 {
     size_t len = strlen(name);
     if (!len || len > UINT16_MAX)
@@ -127,6 +127,11 @@ static int focus_monitor(xcb_connection_t *c, const xcb_screen_t *s, const char 
     };
     err = xcb_request_check(c, xcb_send_event_checked(c, 0, root,
         XCB_EVENT_MASK_ENTER_WINDOW, (const char *)&enter));
+    /* A skipped handoff must not produce an indicator. Use the same RandR
+     * snapshot for the overlay bounds, including custom logical monitors. */
+    if (report && !err && !xcb_connection_has_error(c))
+        printf("%d %d %u %u %d\n", target->x, target->y, target->width, target->height,
+               desktop_output_scale(target->width, target->height));
 done:
     result = err || !id || !list || !p || xcb_connection_has_error(c);
     free(err);
@@ -193,10 +198,11 @@ static int watch(xcb_connection_t *c, xcb_window_t root, int event_type, char **
 int main(int argc, char **argv)
 {
     int watching = argc >= 3 && !strcmp(argv[1], "--watch");
-    int focusing = argc == 3 && !strcmp(argv[1], "--focus-monitor");
+    int focusing = (argc == 3 || (argc == 4 && !strcmp(argv[3], "--report"))) &&
+                   !strcmp(argv[1], "--focus-monitor");
     int querying = argc == 2 && (!strcmp(argv[1], "--scale") || !strcmp(argv[1], "--outputs"));
     if (!watching && !focusing && !querying) {
-        fputs("usage: desktop-randr --scale | --outputs | --focus-monitor NAME | --watch HANDLER [ARG ...]\n", stderr);
+        fputs("usage: desktop-randr --scale | --outputs | --focus-monitor NAME [--report] | --watch HANDLER [ARG ...]\n", stderr);
         return 2;
     }
     int number, result = 1;
@@ -214,7 +220,7 @@ int main(int argc, char **argv)
     int supported = v && v->major_version == 1 && v->minor_version >= (watching ? 2u : 5u);
     free(v);
     if (supported && focusing)
-        result = focus_monitor(c, it.data, argv[2]);
+        result = focus_monitor(c, it.data, argv[2], argc == 4);
     else if (supported)
         result = watching ? watch(c, it.data->root, rr->first_event + XCB_RANDR_NOTIFY, argv + 2)
                           : query(c, it.data->root, !strcmp(argv[1], "--outputs"));

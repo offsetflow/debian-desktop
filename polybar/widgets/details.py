@@ -12,6 +12,7 @@ from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
 from instances import panels
 from music import Player
+from pointer_rings import Crossings
 from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
 from volume import Volume
@@ -33,6 +34,7 @@ class Desktop(Spectrum):
     def __init__(self):
         super().__init__()
         self.panel = None
+        self.crossings = None
         self.volume = None
         self.dirty = None
         self.tries = 0
@@ -55,6 +57,7 @@ class Desktop(Spectrum):
             self.music = Player(self.panel,self.bus)
             if not self.panel.lib.panel_grab():
                 raise RuntimeError('Alt+Shift+Button1 is already reserved')
+            self.crossings = Crossings(self.panel.lib, lambda: self.blocked or self.drag.source)
             GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
                               GLib.IO_IN|GLib.IO_ERR|GLib.IO_HUP,self.receive)
             self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
@@ -176,12 +179,19 @@ class Desktop(Spectrum):
         elif kind=='F':
             self.refresh_layout()
         elif kind=='M':
-            if self.panel.wm_class(e.win) in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
+            name = self.panel.wm_class(e.win)
+            if name == 'lumenpointer':
+                self.crossings.mapped(e.win)
+                return
+            if name in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
                 self.blocked.add(e.win)
+                self.crossings.reset()
                 self.dismiss()
             self.schedule()
         elif kind=='U':
-            self.blocked.discard(e.win)
+            if e.win in self.blocked:
+                self.blocked.discard(e.win)
+                self.crossings.reset()
             if e.win in self.drag.frames:
                 self.drag.cancel()
             if e.win in self.clients:
@@ -213,6 +223,8 @@ class Desktop(Spectrum):
         try:
             super().run()
         finally:
+            if self.crossings:
+                self.crossings.close()
             if self.volume:
                 self.volume.close()
             if self.panel:
