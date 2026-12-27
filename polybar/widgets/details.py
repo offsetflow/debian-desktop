@@ -10,6 +10,7 @@ os.environ.setdefault('NO_AT_BRIDGE','1')
 from gi.repository import Gio, GLib
 from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
+from hub import Hub
 from instances import panels
 from levels import Levels
 from music import Player
@@ -38,7 +39,7 @@ class Desktop(Spectrum):
         self.panel = None
         self.crossings = None
         self.volume = None
-        self.levels = self.selection = None
+        self.levels = self.selection = self.hub = None
         self.dirty = None
         self.tries = 0
         self.clients = set()
@@ -60,8 +61,9 @@ class Desktop(Spectrum):
             self.music = Player(self.panel,self.bus)
             if not self.panel.lib.panel_grab():
                 raise RuntimeError('Alt+Shift+Button1 is already reserved')
-            self.crossings = Crossings(self.panel.lib, lambda: self.blocked or self.drag.source)
-            self.levels = Levels(self.bus, lambda: bool(self.blocked))
+            self.hub = Hub(self.panel.lib)
+            self.crossings = Crossings(self.panel.lib, lambda: self.busy() or self.drag.source)
+            self.levels = Levels(self.bus, self.busy)
             self.selection = Selection(self.panel)
             GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
                               GLib.IO_IN|GLib.IO_ERR|GLib.IO_HUP,self.receive)
@@ -70,7 +72,7 @@ class Desktop(Spectrum):
             self.refresh_windows()
             self.refresh_layout()
             self.panel.lib.panel_ready(os.getpid())
-            self.volume = Volume(lambda label: broadcast('pulseaudio', label))
+            self.volume = Volume(self.publish_volume)
             self.read_input_state()
             GLib.timeout_add_seconds(1, self.read_input_state)
         except Exception as exc:
@@ -79,6 +81,10 @@ class Desktop(Spectrum):
             traceback.print_exc()
             self.loop.quit()
         return False
+
+    def publish_volume(self, label):
+        self.hub.controls.pulse(label)
+        broadcast('pulseaudio', label)
 
     def refresh_layout(self):
         # The primary event loop serves both bars, including empty workspaces.
@@ -156,10 +162,20 @@ class Desktop(Spectrum):
         self.peek.dismiss()
         self.music.dismiss()
         self.drag.cancel()
+        self.hub.dismiss()
+
+    def busy(self):
+        return bool(self.blocked) or self.hub.get_visible()
 
     def handle(self,kind,e):
-        if kind=='B':
-            self.drag.begin(e,not self.blocked)
+        if kind=='K' and not self.blocked and not self.drag.source:
+            self.peek.dismiss()
+            self.music.dismiss()
+            self.levels.dismiss()
+            self.crossings.reset()
+            self.hub.shortcut(e.state)
+        elif kind=='B':
+            self.drag.begin(e,not self.busy())
             self.peek.dismiss()
             self.music.dismiss()
         elif kind=='T':
@@ -168,13 +184,13 @@ class Desktop(Spectrum):
             self.drag.release(e.x,e.y)
         elif kind=='E':
             self.dismiss()
-        elif kind=='P' and not self.blocked and not self.drag.source:
+        elif kind=='P' and not self.busy() and not self.drag.source:
             self.peek.dismiss()
             if self.music.get_visible():
                 self.music.dismiss()
             else:
                 self.music.show_player(self.player)
-        elif kind=='H' and not self.blocked and not self.drag.source:
+        elif kind=='H' and not self.busy() and not self.drag.source:
             if not self.music.get_visible():
                 self.peek.hover(e.x,e.y)
         elif kind=='L':
@@ -186,7 +202,7 @@ class Desktop(Spectrum):
             self.selection.schedule()
         elif kind=='M':
             name = self.panel.wm_class(e.win)
-            if name in ('lumenlevel', 'lumenselection'):
+            if name in ('lumenlevel', 'lumenselection', 'lumenhub', 'lumenwallpreview'):
                 return
             if name == 'polybar':
                 self.selection.bars.add(e.win)
@@ -241,6 +257,8 @@ class Desktop(Spectrum):
         try:
             super().run()
         finally:
+            if self.hub:
+                self.hub.close()
             if self.levels:
                 self.levels.close()
             if self.selection:

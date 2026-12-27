@@ -15,12 +15,12 @@ static uint8_t esc_key;
 static uint32_t registered;
 
 enum { CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME, MUSIC,
-       READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, NUMBER };
+       READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, HUB, NUMBER };
 static const char *const props[NUMBER] = {
     "_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_VIEWPORT",
     "_NET_DESKTOP_NAMES", "WM_CLASS", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME",
     "_DWM_LUMEN_MUSIC", "_DWM_LUMEN_DETAILS", DWM_CLIENT_INFO, DWM_SWAP,
-    DWM_FLOAT_BARS, "_NET_WM_PID"
+    DWM_FLOAT_BARS, "_NET_WM_PID", "_DWM_LUMEN_HUB"
 };
 static xcb_atom_t atoms[NUMBER];
 
@@ -63,8 +63,22 @@ int panel_open(uint32_t win, int esc) {
     return xcb_get_file_descriptor(c);
 }
 
+static const int locks[] = {0, XCB_MOD_MASK_LOCK, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK|XCB_MOD_MASK_2};
+
+int panel_shortcut(int code) {
+    if (code <= 0 || code > 255) return 0;
+    for (int i = 0; i < 4; ++i) {
+        if (failed(xcb_grab_key_checked(c, 0, root, XCB_MOD_MASK_4 | locks[i], code,
+                                        XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC))) {
+            while (i--) xcb_ungrab_key(c, code, root, XCB_MOD_MASK_4 | locks[i]);
+            xcb_flush(c);
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int panel_grab(void) {
-    const int locks[] = {0, XCB_MOD_MASK_LOCK, XCB_MOD_MASK_2, XCB_MOD_MASK_LOCK|XCB_MOD_MASK_2};
     for (int i = 0; i < 4; ++i) {
         if (failed(xcb_grab_button_checked(c, 0, root,
             XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION,
@@ -184,10 +198,11 @@ int panel_next(Event *event) {
         *event = (Event){0};
         if (t == XCB_PROPERTY_NOTIFY) {
             xcb_property_notify_event_t *p = (void *)e;
-            if (p->atom == atoms[MUSIC] && p->state == XCB_PROPERTY_NEW_VALUE) {
-                xcb_delete_property(c, root, atoms[MUSIC]);
+            if ((p->atom == atoms[MUSIC] || p->atom == atoms[HUB]) &&
+                p->state == XCB_PROPERTY_NEW_VALUE) {
+                xcb_delete_property(c, root, p->atom);
                 xcb_flush(c);
-                kind = 'P';
+                kind = p->atom == atoms[MUSIC] ? 'P' : 'K';
             } else if (p->atom == atoms[CLIENTS] || p->atom == atoms[NAMES] ||
                        p->atom == atoms[CURRENT] || p->atom == atoms[VIEWPORT]) {
                 kind = p->atom == atoms[CLIENTS] ? 'R' : 'W';
@@ -201,8 +216,16 @@ int panel_next(Event *event) {
             if (t == XCB_DESTROY_NOTIFY && event->win == bar) kind = 'Q';
         } else if (t == XCB_LEAVE_NOTIFY) {
             kind = 'L';
-        } else if (t == XCB_KEY_PRESS && ((xcb_key_press_event_t *)e)->detail == esc_key) {
-            kind = 'E';
+        } else if (e->response_type == XCB_KEY_PRESS) {
+            xcb_key_press_event_t *key = (void *)e;
+            if (key->detail == esc_key) kind = 'E';
+            else if (key->state & XCB_MOD_MASK_4) {
+                /* Finish the passive grab before GTK takes input on its own connection. */
+                if (!failed(xcb_ungrab_keyboard_checked(c, key->time))) {
+                    event->state = key->detail;
+                    kind = 'K';
+                }
+            }
         } else if (!(e->response_type & 0x80) && (t == XCB_BUTTON_PRESS || t == XCB_BUTTON_RELEASE ||
                    t == XCB_MOTION_NOTIFY || t == XCB_ENTER_NOTIFY)) {
             xcb_motion_notify_event_t *m = (void *)e;

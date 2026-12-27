@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|chrome) size=5760x2160 ;;
+    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|hub|chrome) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
-    release|motion|details|stress|glow|opening|meter|panels|lock|sleep|fallback|grid|cava) size=1280x800 ;;
+    release|motion|details|stress|glow|opening|meter|panels|hub_motion|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then
@@ -77,7 +77,69 @@ for f in "$r/x11/setup-monitors.sh" "$r/wallpapers/set-wallpaper.sh"; do
     printf '#!/bin/sh\nexit 0\n' >"$f"
     chmod +x "$f"
 done
-printf '#!/bin/sh\n[ "$1" != get ] || echo "  64%%"\n' >"$r/polybar/audio.sh"
+if [[ $mode == hub || $mode == hub_motion ]]; then
+    # No system bus or real sound server. Dunst runs on the private session bus.
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" PULSE_SERVER="unix:$tmp/no-pulse"
+    ln -s /usr/bin/true "$tmp/.local/bin/feh"
+    ln -s /usr/bin/false "$tmp/.local/bin/nmtui"
+    cat >"$tmp/.local/bin/hub-device" <<'DEVICE'
+#!/bin/sh
+set -eu
+cd "$HOME"
+cmd="$(basename "$0") $*"
+echo "$cmd" >>hub-devices.log
+case "$cmd" in
+    'nmcli radio wifi') cat hub-wifi ;;
+    'nmcli radio wifi on') echo enabled >hub-wifi ;;
+    'nmcli radio wifi off') echo disabled >hub-wifi ;;
+    'nmcli -t -f UUID,TYPE,DEVICE,NAME connection show')
+        echo '12345678-1234-4321-a987-123456789abc:wifi:wlan0:Lumen Lab' ;;
+    'bluetoothctl show') echo "Powered: $(cat hub-bluetooth)" ;;
+    'bluetoothctl --timeout 2 power on') echo yes >hub-bluetooth ;;
+    'bluetoothctl --timeout 2 power off') echo no >hub-bluetooth ;;
+    'bluetoothctl devices Paired') echo 'Device 02:00:00:00:00:01 Headphones' ;;
+    'bluetoothctl devices Connected') ;;
+    'pamixer --get-volume-human')
+        if [ "$(cat hub-mute)" = yes ]; then echo muted; else echo "$(cat hub-audio)%"; fi ;;
+    'pamixer --get-volume') cat hub-audio ;;
+    'pamixer --set-volume '*) echo "$2" >hub-audio ;;
+    'pamixer --increase '*|'pamixer --decrease '*)
+        read -r level <hub-audio
+        if [ "$1" = --increase ]; then level=$((level+$2)); else level=$((level-$2)); fi
+        [ "$level" -gt 0 ] || level=0
+        [ "$level" -lt 100 ] || level=100
+        echo "$level" >hub-audio ;;
+    'pamixer --mute') echo yes >hub-mute ;;
+    'pamixer --unmute') echo no >hub-mute ;;
+    'systemd-inhibit --what=idle '*)
+        echo on >hub-awake
+        cat >/dev/null
+        echo off >hub-awake ;;
+    *) echo "$cmd" >>hub-unexpected.log; exit 2 ;;
+esac
+DEVICE
+    chmod +x "$tmp/.local/bin/hub-device"
+    for f in nmcli bluetoothctl pamixer systemd-inhibit; do
+        ln -s hub-device "$tmp/.local/bin/$f"
+    done
+    echo enabled >"$tmp/hub-wifi"
+    echo yes >"$tmp/hub-bluetooth"
+    echo 65 >"$tmp/hub-audio"
+    echo no >"$tmp/hub-mute"
+    cat >"$r/wallpapers/set-wallpaper.sh" <<'WALL'
+#!/bin/sh
+set -eu
+[ "$#" -gt 0 ] || exit 0
+[ -f "$1" ] || exit 1
+state="$XDG_STATE_HOME/debian-desktop"
+mkdir -p "$state"
+printf '%s\n' "$1" >>"$HOME/hub-applied.log"
+printf 'static\n' >"$state/wallpaper-mode"
+printf '%s\n' "$1" >"$state/wallpaper"
+WALL
+else
+    printf '#!/bin/sh\n[ "$1" != get ] || echo "  64%%"\n' >"$r/polybar/audio.sh"
+fi
 cat >"$r/polybar/brightness.sh" <<'LIGHT'
 #!/bin/sh
 state="$HOME/light-$MONITOR"
