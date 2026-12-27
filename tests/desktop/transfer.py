@@ -277,6 +277,17 @@ def check_pointer(win, desktop, x, y):
     assert pointer.get_position()[1:] == (x, y)
 
 
+def ring_mapped():
+    # GTK realizes the XID at (0, 0) before positioning and mapping the popup.
+    # The root tree includes unmapped windows, so only read geometry after map.
+    rings = windows('LumenPointer')
+    if not rings:
+        return False
+    ring, = rings
+    info = subprocess.run(['xwininfo', '-id', ring[0]], capture_output=True, text=True)
+    return 'Map State: IsViewable' in info.stdout
+
+
 def ring_visible():
     capture = Gdk.pixbuf_get_from_window(root, 1920, 300, 123, 240)
     buf = capture.get_pixels()
@@ -296,7 +307,7 @@ bounds = focus_monitor(report=True)
 assert bounds == ['1920', '0', '3840', '2160', '2'], bounds
 helper = Path(os.environ['DEBIAN_DESKTOP_ROOT'])/'x11/kvm_follow.py'
 with subprocess.Popen(['/usr/bin/python3', '-B', helper, '--rings', str(os.getpid()), *bounds]) as pulse:
-    until(lambda: windows('LumenPointer'))
+    until(ring_mapped)
     popup, = windows('LumenPointer')
     assert popup[3:] == (1920, 300, 123, 240), popup
     check_pointer(outer, 10, 1923, 420)
@@ -317,7 +328,7 @@ def cross_monitor(win, desktop, x, y, size):
 
     lib.XSelectInput(d, win, 1 << 2)  # ButtonPressMask on our test client.
     move(x, y)
-    until(lambda: windows('LumenPointer'))
+    until(ring_mapped)
     popup, = windows('LumenPointer')
     assert popup[3:] == (x-size//2, y-size//2, size, size), popup
     check_pointer(win, desktop, x, y)
@@ -341,7 +352,7 @@ move(1918, 460, .015)
 move(1922, 460, .18)
 assert not windows('LumenPointer')
 move(420, 400)
-until(lambda: windows('LumenPointer'))
+until(ring_mapped)
 ring, = windows('LumenPointer')
 move(920, 500)
 until(lambda: any(w[0] == ring[0] and w[3:] == (860, 440, 120, 120)
