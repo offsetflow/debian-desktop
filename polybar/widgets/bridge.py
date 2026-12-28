@@ -14,6 +14,8 @@ from layout import Box
 
 CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME = range(7)
 FLOAT_BARS, WM_PID = 11, 12
+ACTIVE, MOTION = 14, 15
+ACCENT = 17
 LIB = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop/libdetails.so'
 
 
@@ -49,6 +51,8 @@ class Panel:
         self.bar = bar
         self.lib = ct.CDLL(str(LIB))
         self.lib.panel_clients.argtypes = [ct.POINTER(ct.c_uint32),ct.c_int,ct.POINTER(Client)]
+        self.lib.panel_accent.argtypes = [ct.c_char_p]
+        self.lib.panel_accent.restype = None
         for name in ['panel_ready','panel_close','panel_end','panel_swap','panel_switch','motion_close']:
             getattr(self.lib, name).restype = None
         esc = keycode(Gdk.KEY_Escape)
@@ -151,6 +155,20 @@ class Panel:
         span = (ct.c_int*2)()
         if self.lib.panel_underline(bar or self.bar, rect.w//2, rect.h-round(rect.h/10)-1, span):
             return tuple(span)
+
+    def wallpaper(self):
+        # Sample only the primary monitor; unused space below a shorter
+        # secondary screen and different crops must not bias the palette.
+        w, h = 48, 27
+        buf = (ct.c_uint32 * (w*h))()
+        r = self.bounds
+        if self.lib.panel_wallpaper(r.x, r.y, r.w, r.h+self.area.h, w, h, buf):
+            return buf
+
+    def publish_accent(self, value):
+        data = value.encode('ascii') if value else None
+        if self.prop(ACCENT) != (data or b''):
+            self.lib.panel_accent(data)
         return None
 
     def image(self, wid, width, height):

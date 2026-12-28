@@ -3,7 +3,7 @@ import time
 from gi.repository import GLib
 
 from bridge import CURRENT
-from glass import Surface, glass, picture, pointer, rounded, text, SOFT, ICE
+from glass import Surface, glass, picture, pointer, rounded, text, SOFT, ICE, BLUE
 from layout import workspace_spans
 
 HOVER_MS = 230
@@ -149,7 +149,7 @@ class Preview(Surface):
         glass(cr,w,h)
         label = self.names[self.index].split(' ',1)[-1].strip()
         rounded(cr,13,11,24,23,6)
-        cr.set_source_rgba(.07,.5,1,.27)
+        cr.set_source_rgba(*BLUE[:3], .27)
         cr.fill()
         text(cr,self.index+1,25,22,13,ICE,bold=True,align='center')
         text(cr,label,46,22,14,width=w-145,bold=True)
@@ -165,7 +165,7 @@ class Preview(Surface):
                 picture(cr,img,x,y,iw,ih,5)
                 rounded(cr,x+.5,y+.5,iw-1,ih-1,5)
                 cr.set_line_width(1)
-                cr.set_source_rgba(.44,.71,1,.48)
+                cr.set_source_rgba(*ICE[:3], .48)
                 cr.stroke()
         else:
             text(cr,'暂时没有可预览的窗口',w/2,h/2+16,14,SOFT,align='center')

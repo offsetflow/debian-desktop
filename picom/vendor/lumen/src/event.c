@@ -600,6 +600,9 @@ static inline void ev_property_notify(session_t *ps, xcb_property_notify_event_t
 	if (ps->c.screen_info->root == ev->window) {
 		if (ps->o.use_ewmh_active_win && ps->atoms->a_NET_ACTIVE_WINDOW == ev->atom) {
 			ev_update_focused(ps);
+		} else if (ev->atom == ps->atoms->a_DWM_LUMEN_ACCENT) {
+			// Coalesce repeated changes, including property deletion.
+			ps->accent_stale = true;
 		} else {
 			// Destroy the root "image" if the wallpaper probably changed
 			if (x_is_root_back_pixmap_atom(ps->atoms, ev->atom)) {

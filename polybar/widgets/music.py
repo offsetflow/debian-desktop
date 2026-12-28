@@ -197,9 +197,9 @@ class Player(Surface):
         if i==1 or hot:
             cr.arc(0,0,20 if i==1 else 18,0,2*math.pi)
             if i==1:
-                cr.set_source_rgba(*((.64,.85,1,1) if hot else (.85,.93,1,1 if enabled else .42)))
+                cr.set_source_rgba(*(ICE if hot else (.85,.93,1,1 if enabled else .42)))
             else:
-                cr.set_source_rgba(.29,.58,.94,.34)
+                cr.set_source_rgba(*ICE[:3], .28)
             cr.fill()
         cr.set_source_rgba(*((.05,.19,.32,1) if i==1 else (*TEXT[:3],1 if enabled else .38)))
         if i==1 and self.playing:

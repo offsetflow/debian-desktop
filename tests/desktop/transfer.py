@@ -363,3 +363,28 @@ until(lambda: any(w[0] != ring[0] and w[3:] == (1920, 340, 180, 240)
 assert len(windows('LumenPointer')) == 1
 until(lambda: not windows('LumenPointer'))
 print('PASS: seam debounce, pointer tracking and one clipped cue on reversal')
+
+
+def visible_corners():
+    # Ignore partially realized windows until they have actually mapped.
+    return {w[3:] for w in windows('LumenFocus')
+            if 'IsViewable' in subprocess.run(['xwininfo', '-id', w[0]],
+                                             capture_output=True, text=True).stdout}
+
+
+def focus_corners(win, area, desktop, scale):
+    x, y, width, height, _ = area
+    size = 46*scale
+    expected = {(u, v, size, size) for u in (x, x+width-size) for v in (y, y+height-size)}
+    # Both tags contain a single client. The corner must be input-transparent
+    # even when the pointer lands directly on the illuminated stroke.
+    px, py = x + 5*scale, y + 21*scale
+    move(px, py)
+    until(lambda: visible_corners() == expected, 4)
+    check_pointer(win, desktop, px, py)
+    until(lambda: not windows('LumenFocus'), 3)
+
+
+focus_corners(inner, left, 2, 1)
+focus_corners(outer, right, 10, 2)
+print('PASS: all focus corners follow per-monitor DPI, pass through input and fade')

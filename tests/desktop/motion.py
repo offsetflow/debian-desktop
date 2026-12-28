@@ -4,7 +4,7 @@ import re
 import subprocess
 import time
 
-from input import Gdk, active, c, combo, d, lib, mod, move, prop, root, until, wait, windows
+from input import Gdk, active, button, c, click, combo, d, lib, mod, move, prop, root, until, wait, windows
 
 assert (root.get_width(), root.get_height()) == (1280, 800)
 log = Path.home()/'.cache/picom/picom.log'
@@ -91,37 +91,53 @@ def overview(select=None):
     previous = active()
     start = log.stat().st_size
     mod('a')
-    until(lambda: len(windows('DwmOverviewCard')) == 3, 5)
-    cards = {hex(hint(w[0])[-1]): w for w in windows('DwmOverviewCard')}
-    assert cards.keys() == colors.keys()
+    # Green belongs to two tags, with one independent thumbnail in each.
+    until(lambda: len(windows('DwmOverviewCard')) == 4, 5)
+    cards = [(hex(hint(w[0])[-1]),w) for w in windows('DwmOverviewCard')]
+    assert sorted(win for win, _ in cards) == sorted([green, green, red, blue])
+    halves = [card[3] for win, card in cards if win == green]
+    assert min(halves) < 420 < max(halves), halves
 
     def selected():
-        return [win for win, card in cards.items() if hint(card[0])[1] & 8]
+        return [(win, card[0]) for win, card in cards if hint(card[0])[1] & 8]
 
     def thumbnail(win, card):
         x, y, w, h = card[3:]
         image = Gdk.pixbuf_get_from_window(root, x+w//2, y+h//2, 1, 1)
         return matches(image.get_pixels()[:3], win)
 
-    until(lambda: all(thumbnail(win, card) for win, card in cards.items()), 5)
-    until(lambda: selected() == [previous])
+    def repaint(win, color):
+        colors[win] = color.to_bytes(3, 'big')
+        lib.XSetWindowBackground(d, int(win, 0), color)
+        lib.XClearWindow(d, int(win, 0))
+        wait()
+        until(lambda: all(thumbnail(w, card) for w, card in cards if w == win), 4)
+
+    until(lambda: all(thumbnail(win, card) for win, card in cards), 5)
+    until(lambda: [w for w, _ in selected()] == [previous])
     wait(.3)
     if select:
         for _ in range(len(cards)):
             old = selected()
-            if old == [select]:
+            if [w for w, _ in old] == [select]:
                 break
-            combo('Right')
+            combo('Tab')
             until(lambda: len(selected()) == 1 and selected() != old)
-        assert selected() == [select]
+        assert [w for w, _ in selected()] == [select]
         wait(.2)
+    else:
+        repaint(blue, 0xe4b628)  # off-tag, repainted while hidden
+        repaint(blue, 0x2238e4)
+        repaint(green, 0x22bfe4)  # both copies must update together
+        repaint(green, 0x22e422)
+        print('PASS: live damage on hidden and shared windows')
     combo('Return' if select else 'Escape')
     until(lambda: not windows('DwmOverviewCard') and not windows('DwmOverviewBackdrop'), 5)
     until(lambda: active() == (select or previous))
     settled(green, select or red)
     trace = events(start)
     final = visible()
-    for win, card in cards.items():
+    for win, card in cards:
         path(trace, card[0], 'overview-in')
         _, dst = path(trace, card[0], 'overview-out')
         if win in final:
@@ -180,3 +196,92 @@ overview()
 overview(blue)
 assert prop(None, '_NET_CURRENT_DESKTOP').split()[-1] == '1'
 print('PASS: overview thumbnails, cancellation and activation of an off-tag client')
+
+
+def overview_drag():
+    mod('a')
+    until(lambda: len(windows('DwmOverviewCard')) == 4, 5)
+    wait(.4)
+    def mask():
+        return int(prop(green, '_DWM_LUMEN_CLIENT_V1').split(' = ')[1].split(', ')[1])
+    def drag(cancel=False):
+        # Move only the second copy of the shared client into vacant tag 3.
+        p = max((w for w in windows('DwmOverviewCard') if hint(w[0])[-1] == int(green, 0)),
+                key=lambda w: w[3])
+        move(p[3] + p[5]//2, p[4] + p[6]//2)
+        button(1, True)
+        move(1040, 225)
+        until(lambda: windows('DwmOverviewLift'))
+        if cancel:
+            combo('Escape')
+        button(1, False)
+        until(lambda: not windows('DwmOverviewLift'))
+    drag(cancel=True)
+    assert mask() == 3 and windows('DwmOverviewBackdrop')
+    # Red lives on tag 1 only. Keeping its XID is insufficient if every
+    # drop replaces its backing pixmap and clears the whole card.
+    idle = next(w for w in windows('DwmOverviewCard') if hint(w[0])[-1] == int(red, 0))
+    damage = c.CDLL('libXdamage.so.1')
+    base, error = c.c_int(), c.c_int()
+    assert damage.XDamageQueryExtension(d, c.byref(base), c.byref(error))
+    damage.XDamageCreate.restype = c.c_ulong
+    watch = damage.XDamageCreate(d, int(idle[0], 0), 3)  # NonEmpty
+    event = (c.c_long * 24)()
+    def changed():
+        return lib.XCheckTypedEvent(d, base.value, c.byref(event))
+    until(changed)
+    damage.XDamageSubtract(d, watch, 0, 0)
+    wait()
+    drag()
+    until(lambda: mask() == 5)
+    until(lambda: any(w[3] > 820 and hint(w[0])[-1] == int(green,0)
+                      for w in windows('DwmOverviewCard')))
+    assert len(windows('DwmOverviewCard')) == 4
+    wait(.45)
+    assert idle in windows('DwmOverviewCard') and not changed(), 'unrelated card redrawn'
+    # A real change must still reach the reused card through its subscription.
+    lib.XClearWindow(d, int(red, 0))
+    wait()
+    until(changed)
+    damage.XDamageDestroy(d, watch)
+    print('PASS: unrelated thumbnail stays untouched on drop and still receives damage')
+    click(1040, 225)
+    until(lambda: not windows('DwmOverviewBackdrop') and active()==green)
+    assert prop(None, '_NET_CURRENT_DESKTOP').endswith('= 2')
+    assert not windows('DwmOverviewFrame')
+    print('PASS: cancelled drag, preserved shared membership and reflow to an empty workspace')
+
+    # An application without WM_DELETE_WINDOW must never be killed by middle click.
+    mod('a')
+    until(lambda: windows('DwmOverviewFrame'))
+    wait(.33)
+    click(1040, 225, 2)
+    assert len(windows('MotionLab')) == 3
+    delete = lib.XInternAtom(d,b'WM_DELETE_WINDOW',0)
+    atoms = (c.c_ulong*1)(delete)
+    lib.XSetWMProtocols(d,int(green,0),atoms,1)
+    wait()
+    click(1040, 225, 2)
+    class Message(c.Structure):
+        _fields_ = [('type',c.c_int),('serial',c.c_ulong),('send',c.c_int),
+                    ('display',c.c_void_p),('window',c.c_ulong),('atom',c.c_ulong),
+                    ('format',c.c_int),('data',c.c_long*5),('pad',c.c_long*24)]
+    msg = Message()
+    until(lambda: lib.XCheckTypedWindowEvent(d,int(green,0),33,c.byref(msg)))
+    assert msg.atom == lib.XInternAtom(d,b'WM_PROTOCOLS',0) and msg.data[0] == delete
+    lib.XDestroyWindow(d,int(green,0))
+    wait()
+    until(lambda: len(windows('DwmOverviewCard')) == 2)
+    assert windows('DwmOverviewBackdrop')
+    combo('space')
+    combo('9')
+    until(lambda: not windows('DwmOverviewBackdrop'))
+    assert prop(None, '_NET_CURRENT_DESKTOP').endswith('= 8')
+    mod('a')
+    until(lambda: windows('DwmOverviewFrame') and windows('DwmOverviewFrame')[0][3]>600)
+    combo('Escape')
+    until(lambda: not windows('DwmOverviewBackdrop'))
+    print('PASS: middle-click requests normal close and refreshes both copies')
+
+
+overview_drag()

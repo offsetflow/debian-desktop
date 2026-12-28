@@ -10,6 +10,38 @@ def rgb(x, y):
     return tuple(Gdk.pixbuf_get_from_window(root,x,y,1,1).get_pixels()[:3])
 
 
+def check_live_accent(right):
+    # Keep the same focused client and untouched black background throughout.
+    # Only a root property event can cause the halo to change colour here.
+    atom = '_DWM_LUMEN_ACCENT'
+    x, y = right[3], right[4]+140
+
+    def expect(value, expected):
+        args = ['-remove', atom] if value is None else ['-f', atom, '8s', '-set', atom, value]
+        subprocess.run(['xprop', '-root', *args], check=True)
+        target = bytes.fromhex(expected)
+
+        def painted():
+            rim, halo = rgb(x+1, y), rgb(x-1, y)
+            peak = max(halo)
+            return (max(abs(a-b) for a, b in zip(rim, target)) <= 4
+                    and 30 <= peak <= 41
+                    and all(abs(v-peak*t/255) <= 2 for v, t in zip(halo, target)))
+
+        until(painted, 4)
+        assert active() == right[0]
+        assert max(abs(v-68) for v in rgb(x-6, y)) <= 4
+
+    expect('#FF4020', 'ff4020')
+    expect('#18ff59', '18ff59')
+    expect('#18ff59x', '0a84ff')  # a valid prefix with trailing garbage
+    expect('#FF4020', 'ff4020')
+    expect('#85CCFF', '0a84ff')  # default palette retains the original rim
+    expect('#18ff59', '18ff59')
+    expect(None, '0a84ff')
+    print('PASS: live frame and halo recolouring, inactive grey, invalid/default/deleted accent')
+
+
 def check():
     apps=[]
     binary = Path(os.environ['DEBIAN_DESKTOP_PREFIX'])/'bin/st'
@@ -49,6 +81,7 @@ def check():
             assert max(rgb(off,y)) < 5
             previous.append(blues)
         shot('tiling')
+        check_live_accent(right)
         mod('2')
         wait(.34)
         mod('f')

@@ -35,14 +35,12 @@ if toggle_running_popup; then
     exit 0
 fi
 
-if "$PYTHON_BIN" -c 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); from gi.repository import PangoCairo' \
-    >/dev/null 2>&1
-then
+if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     nohup "$PYTHON_BIN" -B "$POPUP" "$PID_FILE" </dev/null >>"$LOG_FILE" 2>&1 &
     exit 0
 fi
 
-# 旧环境尚未安装 Python GTK 绑定时，仍能使用原来的轻量日历。
+# 没有 Python 时从这里回退，绑定缺失由弹窗进程自行处理。
 if command -v gsimplecal >/dev/null 2>&1; then
     exec gsimplecal
 fi

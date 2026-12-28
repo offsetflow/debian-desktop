@@ -6,7 +6,7 @@ import time
 
 import gi
 gi.require_version('GdkX11', '3.0')
-from glass import Gdk, Surface, pointer
+from glass import BLUE, ICE, Gdk, Surface, pointer
 from gi.repository import GdkX11, GLib
 from layout import Box
 
@@ -56,10 +56,10 @@ class Rings(Surface):
             radius = 8 + 48 * (1 - (1 - t) ** 2)
             alpha = min(1, t * 12) * (1 - t ** 1.4)
             cr.arc(0, 0, radius, 0, math.tau)
-            cr.set_source_rgba(.04, .31, .63, .35 * alpha)
+            cr.set_source_rgba(*BLUE[:3], .35 * alpha)
             cr.set_line_width(4)
             cr.stroke_preserve()
-            cr.set_source_rgba(.56, .84, 1, alpha)
+            cr.set_source_rgba(*ICE[:3], alpha)
             cr.set_line_width(2)
             cr.stroke()
 

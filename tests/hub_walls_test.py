@@ -221,6 +221,39 @@ class Picker(Fixture):
         self.assertFalse(w.failed)
         self.setter.assert_not_called()
 
+    def test_five_cards_wrap_and_keep_motion_on_reversal(self):
+        for i in range(16):
+            (self.gallery/f'{i}.jpg').touch()
+        w = self.walls
+        w.show(preview=True)
+        self.drain()
+        self.assertEqual(len(w.thumbnails()), 5)
+        self.assertEqual(w.thumbnails()[2], (w.index, (hub.DEFAULT, hub.THUMB)))
+        with patch('time.monotonic', return_value=1.) as now:
+            w.move(1)
+            self.assertEqual(w.offset(), 1)
+            now.return_value += hub.SCROLL_TIME/2
+            self.assertAlmostEqual(w.offset(), .125)
+            w.move(-1)
+            self.assertAlmostEqual(w.offset(), -.875)
+            self.assertEqual(w.direction, -1)
+            self.assertEqual(len(self.jobs), 1)
+            self.drain()
+            self.assertEqual(w.preview, (hub.DEFAULT, hub.PREVIEW))
+            for _ in range(24):
+                now.return_value += .1
+                w.move(1)
+                self.drain()
+                self.assertTrue(all(image for _, image in w.thumbnails()))
+                self.assertLessEqual(len(w._cache), hub.CACHE_LIMIT)
+            now.return_value += hub.SCROLL_TIME + .02
+            self.assertEqual(w.offset(), 0)
+            w.move(1)
+            w.hide()
+            self.assertEqual(w.offset(), 0)
+            self.drain()
+            self.setter.assert_not_called()
+
     def test_only_explicit_confirm_after_successful_preview(self):
         self.mode.write_text('live\n')
         w = self.walls

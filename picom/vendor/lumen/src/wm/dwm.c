@@ -143,6 +143,9 @@ static void card_update(struct session *ps, struct win *w, pose_t box, int64_t n
 	struct dwm_motion *m = &w->dwm;
 	if (!m->seen) {
 		transition(w, card_anchor(ps, m, box), box, now, 230, true, DWM_OVERVIEW, "overview-in");
+	} else if (w->state == WSTATE_MAPPED && !same_rect(m->actual, box)) {
+		// A drop reflows the affected workspaces without closing the overview.
+		transition(w, m->pose, box, now, 180, true, DWM_OVERVIEW, "overview-reflow");
 	} else if (w->state != WSTATE_MAPPED && !m->leaving) {
 		pose_t from = card_pose(m);
 		m->leaving = true;
@@ -314,6 +317,13 @@ static void update_style(struct session *ps, struct win *w, int64_t now) {
 }
 
 bool dwm_update(struct session *ps, int64_t now) {
+	if (ps->accent_stale) {
+		winprop_t p = x_get_prop(&ps->c, ps->c.screen_info->root,
+		                         ps->atoms->a_DWM_LUMEN_ACCENT, 2, XCB_ATOM_STRING, 8);
+		ps->frame_accent = dwm_frame_color(dwm_parse_accent(p.ptr, (unsigned)p.nitems));
+		free_winprop(&p);
+		ps->accent_stale = false;
+	}
 	bool active = false;
 	wm_stack_foreach(ps->wm, cursor) {
 		struct win *w = wm_ref_deref(cursor);
@@ -321,6 +331,7 @@ bool dwm_update(struct session *ps, int64_t now) {
 		if (w->dwm.hint.kind == DWM_NONE && !w->dwm.seen) {
 			continue;
 		}
+		w->dwm.accent = ps->frame_accent;
 		update_style(ps, w, now);
 		update_window(ps, w, now);
 		active |= w->dwm.duration > 0 || w->dwm.fading;

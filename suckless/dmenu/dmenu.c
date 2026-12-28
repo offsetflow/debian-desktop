@@ -299,6 +299,32 @@ drawmenu(void)
 }
 
 static void
+stepselection(int down)
+{
+	struct item *old = sel, *item;
+	int y = bh;
+
+	if (!old || !(item = down ? old->right : old->left))
+		return;
+	sel = item;
+	if (down ? sel == next : old == curr) {
+		curr = down ? next : prev;
+		calcoffsets();
+	} else if (lines) {
+		/* Only the two adjacent rows change. Keep the backing pixmap
+		 * current so Expose can still copy the whole menu. */
+		struct item *upper = down ? old : sel;
+		for (item = curr; item != upper; item = item->right)
+			y += bh;
+		drawitem(upper, 0, y, mw);
+		drawitem(upper->right, 0, y + bh, mw);
+		drw_map(drw, win, 0, y, mw, 2 * bh);
+		return;
+	}
+	drawmenu();
+}
+
+static void
 grabfocus(void)
 {
 	struct timespec ts = { .tv_sec = 0, .tv_nsec = 10000000  };
@@ -655,11 +681,8 @@ insert:
 		/* fallthrough */
 	case XK_Up:
 	case XK_KP_Up:
-		if (sel && sel->left && (sel = sel->left)->right == curr) {
-			curr = prev;
-			calcoffsets();
-		}
-		break;
+		stepselection(0);
+		return;
 	case XK_Next:
 	case XK_KP_Next:
 		if (!next)
@@ -695,11 +718,8 @@ insert:
 		/* fallthrough */
 	case XK_Down:
 	case XK_KP_Down:
-		if (sel && sel->right && (sel = sel->right) == next) {
-			curr = next;
-			calcoffsets();
-		}
-		break;
+		stepselection(1);
+		return;
 	case XK_Tab:
 		if (!sel)
 			return;
@@ -1052,12 +1072,12 @@ main(int argc, char *argv[])
 	root = RootWindow(dpy, screen);
 	if (!embed || !(parentwin = strtol(embed, NULL, 0)))
 		parentwin = root;
-	if (!XGetWindowAttributes(dpy, parentwin, &wa))
+	if (parentwin != root && !XGetWindowAttributes(dpy, parentwin, &wa))
 		die("could not get embedding window attributes: 0x%lx",
 		    parentwin);
 	xinitvisual();
-	drw = drw_create(dpy, screen, root, wa.width, wa.height,
-	                 visual, depth, cmap);
+	/* Only the GC needs a drawable before setup knows the menu size. */
+	drw = drw_create(dpy, screen, root, 1, 1, visual, depth, cmap);
 	if (!drw_fontset_create(drw, fonts, LENGTH(fonts)))
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;

@@ -1,16 +1,18 @@
 """Keyboard and mouse controller for the primary panel's transient dashboard."""
+import math
 import os
 import sys
 import time
 
 from gi.repository import Gio, GLib
-from bridge import keycode
+from bridge import VIEWPORT, keycode
 from glass import Gdk, Gtk, Surface, pointer
 from layout import Box, outputs
 from pointer_rings import output_scale
 from hub_controls import Controls
 from hub_lists import Lists
 from hub_walls import Walls
+import hub_wall_view as gallery
 import hub_view as view
 
 KEYS = {Gdk.KEY_space: 'home', Gdk.KEY_r: 'search', Gdk.KEY_n: 'notes',
@@ -19,6 +21,7 @@ M = Gdk.ModifierType
 SUPER = M.MOD4_MASK | M.SUPER_MASK
 METERS = view.METERS
 LISTS = ('notes', 'search', *view.RADIOS)
+METER_TIME = .15
 
 
 def ease(elapsed, duration):
@@ -26,12 +29,13 @@ def ease(elapsed, duration):
 
 
 class Hub(Surface):
-    def __init__(self, lib):
+    def __init__(self, panel):
         super().__init__('Hub')
+        self.panel = panel
         self.shortcuts = {0: 'home'}
         for key, name in KEYS.items():
             code = keycode(key)
-            if code and lib.panel_shortcut(code):
+            if code and panel.lib.panel_shortcut(code):
                 self.shortcuts[code] = name
             else:
                 print('Unavailable hub shortcut: Super+' + Gdk.keyval_name(key), file=sys.stderr)
@@ -40,11 +44,14 @@ class Hub(Surface):
         self.lists = Lists(self.list_changed, self.notify, self.dismiss)
         self.controls.radio_changed = self.radio_changed
         self.walls = Walls(self.wall_changed, self.notify)
-        self.walls.applied = lambda: self.visit('home')
-        self.preview = view.WallPreview()
+        self.walls.applied = self.wall_applied
+        self.preview = gallery.WallPreview()
+        self.strip = gallery.Filmstrip()
+        self.scrolling = False
         self.page = self.toast = self.hover = self.drag = ''
         self.query = self.preedit = ''
         self.cards, self.origins, self.meters = {}, {}, {}
+        self.last_values = {}
         self.layers, self.dirty = {}, set()
         self.held = self.closing = self.note_id = None
         self.wheel = (None, 0, 0)
@@ -96,9 +103,7 @@ class Hub(Surface):
             return
         if not self.areas:
             return
-        pos = pointer()
-        self.place(next((k for k, area in self.areas.items() if area.contains(*pos)),
-                        next(iter(self.areas))))
+        self.place(self.pointer_monitor(), page)
         # Acquire input only for this popup. Never continue behind a locker or a menu.
         seat = self.get_display().get_default_seat()
         devices = Gdk.SeatCapabilities.KEYBOARD | Gdk.SeatCapabilities.POINTER
@@ -108,21 +113,44 @@ class Hub(Surface):
         self.seat = seat
         self.visit(page)
 
-    def place(self, monitor):
+    def pointer_monitor(self):
+        pos = pointer()
+        return next((k for k, area in self.areas.items() if area.contains(*pos)),
+                    next(iter(self.areas)))
+
+    def place(self, monitor, page=None):
         self.monitor = monitor
         r = self.areas[monitor]
         large = output_scale(r.w, r.h) == 2
-        self.scale = min(2.25 if large else 1.25, r.w/view.WIDTH, r.h/view.HEIGHT)
+        walls = (page or self.page) == 'walls'
+        size = gallery if walls else view
+        self.scale = min(2.25 if large else 1.25, r.w/size.WIDTH, r.h/size.HEIGHT)
         self.layers.clear()
-        w, h = round(view.WIDTH*self.scale), round(view.HEIGHT*self.scale)
+        w, h = round(size.WIDTH*self.scale), round(size.HEIGHT*self.scale)
         display = self.get_display().get_monitor_at_point(*r.center)
         label = '优派' if display and display.get_manufacturer() == 'VSC' else monitor
         if label == 'DP-2' or label.startswith('eDP'):
             label = '内屏'
         self.screen_label = label + (' · 4K' if large else ' · FHD' if r.h == 1080 else '')
         self.shaped = None
-        y = r.h-h-round(r.h*.035) if self.page == 'walls' else (r.h-h)//2
-        self.show_box(Box(r.x+(r.w-w)//2, r.y+max(0, y), w, h))
+        y = (r.h-h)//2
+        if walls:
+            # dwm publishes physical work-area origins, including Alt+B.
+            # A screen can have a different bar height from the primary.
+            origins = self.panel.numbers(VIEWPORT)
+            self.wall_top = next((top-r.y for x, top in zip(origins[::2], origins[1::2])
+                                  if x == r.x and r.y <= top < r.y+r.h), 0)
+            if self.panel.drain:
+                GLib.idle_add(self.panel.drain)
+            bottom = round((gallery.FRAME.y + gallery.FRAME.h)*self.scale)
+            y = r.h - round(r.h*.035) - bottom
+        self.show_box(Box(r.x+(r.w-w)//2, r.y+max(0, min(r.h-h, y)), w, h))
+
+    def close_gallery(self):
+        self.scrolling = False
+        self.strip.images.clear()
+        self.preview.reset()
+        self.walls.hide()
 
     def dismiss(self):
         if self.pending_click:
@@ -136,11 +164,9 @@ class Hub(Surface):
         self.hide()
         self.im.focus_out()
         self.im.reset()
-        self.preview.hide()
-        self.preview.image = None
+        self.close_gallery()
         self.controls.hide()
         self.lists.hide()
-        self.walls.hide()
         if self.tick:
             self.remove_tick_callback(self.tick)
         if self.minute:
@@ -148,6 +174,8 @@ class Hub(Surface):
         self.tick = self.minute = None
         self.clear_toast()
         self.cards, self.origins, self.meters = {}, {}, {}
+        self.last_values.clear()
+        self.start = 0
         self.layers.clear()
         self.dirty.clear()
         self.held = self.closing = None
@@ -172,14 +200,12 @@ class Hub(Surface):
             self.im.focus_out()
             self.im.reset()
         if self.page == 'walls':
-            self.preview.hide()
-            self.preview.image = None
-            self.walls.hide()
+            self.close_gallery()
         self.clear_toast()
         # Lumen animates the whole window on map/unmap. Paint the first frame at
         # full opacity, retaining GTK's transitions for pages and the fallback.
         animate_page = bool(self.page) or not self.get_screen().is_composited()
-        relocating = (page == 'walls') != (self.page == 'walls')
+        relocating = bool(self.page) and (page == 'walls') != (self.page == 'walls')
         self.origins = {} if relocating else self.sample()
         self.opening = not self.page or relocating
         self.cards = view.layout(page)
@@ -187,7 +213,7 @@ class Hub(Surface):
         self.wheel = (None, 0, 0)
         self.page = page
         if relocating:
-            self.place(self.monitor)
+            self.place(self.pointer_monitor() if page == 'walls' else self.monitor)
         self.set_title('LumenHub ' + page)
         self.hover = self.drag = self.query = self.preedit = ''
         self.first = self.cursor = 0
@@ -202,8 +228,6 @@ class Hub(Surface):
             self.lists.hide()
         if page == 'walls':
             self.walls.show(True, index)
-        else:
-            self.walls.hide()
         if page == 'search':
             self.im.set_client_window(self.get_window())
             rect = Gdk.Rectangle()
@@ -223,13 +247,29 @@ class Hub(Surface):
         else:
             self.queue_draw()
 
+    def redraw(self, *keys):
+        """Invalidate stationary cards in device pixels, including their filtered edges."""
+        visible = self.cards.keys() & keys
+        self.dirty.update(visible)
+        hint = 'hint' in keys
+        if self.start or not self.shaped or (hint and bool(self.hint()) != self.shaped[1]):
+            # The old and new cards move during a page change. The hint also
+            # changes the X11 shape, which may clip its own first invalidation.
+            self.queue_draw()
+            return
+        boxes = [self.cards[key] for key in visible]
+        if hint:
+            boxes.append(view.HINT)
+        for x, y, w, h in boxes:
+            self.queue_draw_area(math.floor(x*self.scale)-2, math.floor(y*self.scale)-2,
+                                 math.ceil(w*self.scale)+5, math.ceil(h*self.scale)+5)
+
     def update_clock(self):
         now = time.time()
         self.minute = GLib.timeout_add(int((60-now%60)*1000)+50, self.update_clock)
         if 'clock' not in self.layers or self.clock_minute != int(now//60):
             self.clock_minute = int(now//60)
-            self.dirty.add('clock')
-        self.queue_draw()
+            self.redraw('clock')
         return False
 
     def radio_state(self, kind):
@@ -261,34 +301,55 @@ class Hub(Surface):
 
     def wall_changed(self):
         if self.page == 'walls':
-            self.dirty.update(self.cards)
             if self.walls.failed:
-                self.preview.hide()
-                self.preview.image = None
+                self.preview.reset()
             elif self.walls.preview and self.preview.image != self.walls.preview:
-                self.preview.image = self.walls.preview
-                self.preview.set_title(f'LumenWallPreview {self.walls.index+1}')
-                self.preview.show_box(self.areas[self.monitor])
+                self.preview.show_image(self.walls.preview, self.areas[self.monitor],
+                                        self.walls.direction, self.walls.index, self.wall_top)
                 self.preview.get_window().restack(self.get_window(), False)
-        self.queue_draw()
+            if self.walls.items and self.walls.items[self.walls.index] != self.walls.current:
+                self.preview.settled = None
+            if self.walls.offset():
+                self.scrolling = True
+                self.animate()
+            self.redraw('strip', 'apply', 'name')
+
+    def wall_applied(self):
+        def finished():
+            self.back()
+            self.notify('壁纸已应用')
+        self.preview.confirm(finished)
 
     def controls_changed(self):
-        self.dirty.update(('actions', 'title', *METERS))
+        values = self.controls.values
+        changed = {key for key, value in values.items() if self.last_values.get(key) != value}
+        if not changed:
+            return
+        cards = changed.intersection(METERS)
+        if 'muted' in changed:
+            cards.add('audio')
+        if changed.intersection(view.ACTIONS):
+            cards.add('actions')
+            if self.page in changed:
+                cards.add('title')
+            if self.hover in changed:
+                cards.add('hint')
         now = time.monotonic()
-        for name in METERS:
-            target = self.controls.values[name]
+        for name in changed.intersection(METERS):
+            target = values[name]
             if target is None:
                 self.meters.pop(name, None)
-            elif name not in self.meters or self.meters[name][1] != target:
+            else:
                 self.meters[name] = self.level(name), target, now
                 self.animate()
-        self.queue_draw()
+        self.last_values = values.copy()
+        self.redraw(*cards)
 
     def level(self, name):
         if name not in self.meters:
-            return 0
+            return self.last_values.get(name) or 0
         start, target, when = self.meters[name]
-        return start + (target-start)*ease(time.monotonic()-when, .15)
+        return start + (target-start)*ease(time.monotonic()-when, METER_TIME)
 
     def animate(self):
         if not self.tick and self.get_visible():
@@ -296,14 +357,24 @@ class Hub(Surface):
 
     def frame(self, *_):
         now = time.monotonic()
-        self.dirty.update(self.meters)
-        self.queue_draw()
-        if now-self.start < .26 or any(now-t < .15 for _, _, t in self.meters.values()):
+        if self.scrolling:
+            self.redraw('strip')
+            self.scrolling = bool(self.walls.offset(now))
+        # Request the final frame before retiring each transition. A settled
+        # meter can then reuse its layer even while another card is moving.
+        self.redraw(*self.meters)
+        for name, (_, _, when) in list(self.meters.items()):
+            if now-when >= METER_TIME:
+                del self.meters[name]
+        if self.start and now-self.start < .26:
             return True
-        self.tick = None
+        self.start = 0
         self.origins.clear()
         for key in self.layers.keys() - self.cards.keys():
             del self.layers[key]
+        if self.meters or self.scrolling:
+            return True
+        self.tick = None
         return False
 
     def sample(self):
@@ -328,6 +399,8 @@ class Hub(Surface):
             view.paint(cr, self, self.sample(), opacity)
 
     def hint(self):
+        if self.page == 'walls':
+            return ''
         if self.toast:
             return self.toast
         if self.page == 'home':
@@ -341,8 +414,7 @@ class Hub(Surface):
             return {'audio': '滚轮或拖动调音量　·　右键静音',
                     'brightness': '滚轮或拖动调节当前屏亮度',
                     'screen': '切换控制中心所在屏幕'}.get(self.hover, '')
-        return {'walls': '←  →  预览　　Enter  应用到桌面　　Esc  取消',
-                'notes': '↑  ↓  选择　　Delete  删除选中通知　　Esc  返回',
+        return {'notes': '↑  ↓  选择　　Delete  删除选中通知　　Esc  返回',
                 'search': '↑  ↓  选择　　Enter  打开　　Esc  返回'}.get(self.page, '')
 
     def notify(self, message):
@@ -350,6 +422,8 @@ class Hub(Surface):
             self.clear_toast()
             self.toast = message
             self.timer = GLib.timeout_add(2400, self.expire)
+            if self.page == 'walls':
+                self.dirty.add('name')
             self.queue_draw()
 
     def clear_toast(self):
@@ -359,6 +433,8 @@ class Hub(Surface):
 
     def expire(self):
         self.timer, self.toast = None, ''
+        if self.page == 'walls':
+            self.dirty.add('name')
         self.queue_draw()
         return False
 
@@ -416,7 +492,8 @@ class Hub(Surface):
             self.back()
         elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             if self.page == 'walls':
-                self.walls.apply()
+                if not self.preview.settled:
+                    self.walls.apply()
             elif self.page in LISTS:
                 self.lists.activate(self.cursor)
         elif self.page == 'walls' and key in (Gdk.KEY_Left, Gdk.KEY_Right):
@@ -438,7 +515,9 @@ class Hub(Surface):
         return True
 
     def target(self, event):
-        return view.hit(self.cards, event.x/self.scale, event.y/self.scale, self.page)
+        x, y = event.x/self.scale, event.y/self.scale
+        target = view.hit(self.cards, x, y, self.page)
+        return gallery.hit(self.walls, x, y) if target == 'strip' else target
 
     def slide(self, event):
         box = self.cards[self.drag]
@@ -452,9 +531,20 @@ class Hub(Surface):
             self.slide(event)
         target = self.target(event)
         if target != self.hover:
+            previous = self.hint()
+            targets = {self.hover, target}
             self.hover = target
-            self.dirty.update(('actions', 'nav', 'results'))
-            self.queue_draw()
+            cards = []
+            if targets.intersection(view.ACTIONS):
+                cards.append('actions')
+            if targets.intersection(view.NAV):
+                cards.append('nav')
+            cards.extend(targets.intersection(('previous', 'next')))
+            if any(key.startswith('row') for key in targets):
+                cards.append('results')
+            if previous != self.hint():
+                cards.append('hint')
+            self.redraw(*cards)
         return True
 
     def release(self, *_):
@@ -498,14 +588,10 @@ class Hub(Surface):
                     self.select(index)
                     self.lists.activate(index)
             elif target.startswith('pic'):
-                pics = self.walls.thumbnails()
-                i = int(target[-1])
-                if i < len(pics):
-                    if self.page == 'walls':
-                        self.walls.select(pics[i][0])
-                    else:
-                        self.visit('walls', pics[i][0])
-            elif target == 'apply':
+                self.walls.select(int(target[3:]))
+            elif target in ('previous', 'next'):
+                self.walls.move(1 if target == 'next' else -1)
+            elif target == 'apply' and not self.preview.settled:
                 self.walls.apply()
         return True
 
@@ -514,7 +600,11 @@ class Hub(Surface):
         if event.direction == Gdk.ScrollDirection.SMOOTH:
             _, dx, dy = event.get_scroll_deltas()
             if abs(dx) >= abs(dy):
-                return True
+                if self.page != 'walls':
+                    return True
+                dy = dx
+            if self.page == 'walls':
+                target = 'walls'
             previous, remainder, when = self.wheel
             now = time.monotonic()
             if previous == target and now-when < .35:
@@ -526,6 +616,8 @@ class Hub(Surface):
             step = max(-3, min(3, step))
         elif event.direction in (Gdk.ScrollDirection.UP, Gdk.ScrollDirection.DOWN):
             step = -1 if event.direction == Gdk.ScrollDirection.UP else 1
+        elif self.page == 'walls' and event.direction in (Gdk.ScrollDirection.LEFT, Gdk.ScrollDirection.RIGHT):
+            step = -1 if event.direction == Gdk.ScrollDirection.LEFT else 1
         else:
             return True
         if target == 'audio':

@@ -126,6 +126,8 @@ const char blit_shader_glsl[] = GLSL(330,
 	uniform float border_width;
 	layout(location = UNIFORM_DWM_LOC)
 	uniform vec4 dwm_style;
+	layout(location = UNIFORM_DWM_ACCENT_LOC)
+	uniform vec4 dwm_accent;
 	layout(location = UNIFORM_INVERT_COLOR_LOC)
 	uniform bool invert_color;
 	in vec2 texcoord;
@@ -153,14 +155,13 @@ const char blit_shader_glsl[] = GLSL(330,
 	vec4 default_post_processing(vec4 c) {
 		if (dwm_style.z > 0.0) {
 			// Tint only the overview card's shadow, preserving its alpha mask.
-			c.rgb = vec3(10.0, 132.0, 255.0) * (c.a / 255.0);
+			c.rgb = dwm_accent.rgb * c.a;
 		}
 		vec4 border_color = texture(tex, vec2(0.0, 0.5));
 		if (dwm_style.x >= 0.0) {
 			// Match the dwm palette. X11 updates its pixels immediately,
 			// so interpolate independently of the new underlying color.
-			vec3 frame = mix(vec3(68.0), vec3(10.0, 132.0, 255.0), dwm_style.x);
-			border_color = vec4(frame / 255.0, 1.0);
+			border_color = vec4(mix(vec3(68.0 / 255.0), dwm_accent.rgb, dwm_style.x), 1.0);
 		}
 		if (dwm_style.y > 0.0 && c.a < 1.0) {
 			// Attenuate premultiplied color with alpha, tapering to zero
@@ -229,11 +230,11 @@ const char blit_shader_glsl[] = GLSL(330,
 		float cover = mask_with_distance(edge);
 		vec4 c = window_shader();
 		if (dwm_style.w > 0.0) {
-			// Square the falloff so almost no blue reaches the next tile
+			// Square the falloff so almost no tint reaches the next tile
 			// across a five-pixel gap. Compositing uses premultiplied alpha.
 			float falloff = 1.0 - smoothstep(0.0, 8.0, edge);
 			float a = dwm_style.w * falloff * falloff;
-			c = mix(c, vec4(vec3(10.0, 132.0, 255.0) / 255.0, 1.0), a);
+			c = mix(c, dwm_accent, a);
 		}
 		c *= cover;
 		// Light and shade of a deformed (cloth) window; premultiplied, so a

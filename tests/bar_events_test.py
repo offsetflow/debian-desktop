@@ -82,6 +82,48 @@ class Notifications(unittest.TestCase):
             Center.update_history(state, items, '')
             state.area.queue_draw.assert_called_once_with()
 
+    def test_hover_clips_keep_hit_regions_and_match_full_paint(self):
+        cairo = popup['cairo']
+        for scale in (1, 1.5):
+            w, h = int(470*scale), int(700*scale)
+            area = Mock()
+            state = SimpleNamespace(area=area, notifications=popup['demo_notifications']()*2,
+                                    offset=1, load_error='', clear_region=(348, 17, 104, 67),
+                                    clear_hovered=False, hovered_card=None,
+                                    point_in_region=Center.point_in_region)
+            state.display_state = lambda: Center.display_state(state)
+            state.set_hover = lambda *args: Center.set_hover(state, *args)
+            state.draw_notification_card = Mock(
+                side_effect=lambda *args: Center.draw_notification_card(state, *args))
+            image = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+            full = image.create_similar_image(cairo.FORMAT_ARGB32, w, h)
+            with patch.dict(Center.on_draw.__globals__, SCALE=scale, PIXEL_WIDTH=w, PIXEL_HEIGHT=h,
+                            relative_time=lambda _: 'now'):
+                for surface in (image, full):
+                    Center.on_draw(state, None, cairo.Context(surface))
+                regions = state.card_regions.copy()
+                for pos, expected in [((110, 130), [1]), ((110, 555), [1, 4]),
+                                      ((380, 40), [4]), (None, [])]:
+                    area.reset_mock()
+                    if pos:
+                        event = SimpleNamespace(x=pos[0]*scale, y=pos[1]*scale)
+                        Center.on_motion(state, None, event)
+                    else:
+                        Center.on_leave(state, None, None)
+                    area.queue_draw.assert_not_called()
+                    self.assertTrue(area.queue_draw_area.called)
+                    ctx = cairo.Context(image)
+                    for call in area.queue_draw_area.call_args_list:
+                        ctx.rectangle(*call.args)
+                    ctx.clip()
+                    state.draw_notification_card.reset_mock()
+                    Center.on_draw(state, None, ctx)
+                    self.assertEqual([c.args[2] for c in state.draw_notification_card.call_args_list],
+                                     expected)
+                    self.assertEqual(state.card_regions, regions)
+                    Center.on_draw(state, None, cairo.Context(full))
+                    self.assertEqual(image.get_data(), full.get_data())
+
 
 class Sound(unittest.TestCase):
     def test_shared_debounce_dedup_and_recovery(self):

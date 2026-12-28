@@ -237,6 +237,9 @@ typedef struct session {
 	// === Operation related ===
 	/// Coalesce focus changes without dropping the last event in a burst.
 	bool pending_focus_check, focus_recheck;
+	/// Wallpaper accent, shared by focused borders and their shadows.
+	bool accent_stale;
+	uint32_t frame_accent;
 	/// Flags related to the root window
 	uint64_t root_flags;
 	/// Program options.

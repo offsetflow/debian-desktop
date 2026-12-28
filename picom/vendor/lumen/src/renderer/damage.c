@@ -100,6 +100,7 @@ command_blit_damage(region_t *damage, region_t *scratch_region, struct backend_c
 	    cmd1->blit.style_frame != cmd2->blit.style_frame       ||
 	    cmd1->blit.overview_glow != cmd2->blit.overview_glow   ||
 	    cmd1->blit.focus_glow != cmd2->blit.focus_glow         ||
+	    cmd1->blit.accent != cmd2->blit.accent                 ||
 	    (cmd1->blit.style_frame && cmd1->blit.focus != cmd2->blit.focus) ||
 	    cmd1->blit.opacity != cmd2->blit.opacity               ||
 	    cmd1->blit.corner_radius  != cmd2->blit.corner_radius  ||

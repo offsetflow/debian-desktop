@@ -8,8 +8,10 @@ os.environ['GDK_SCALE'] = '1'
 os.environ.setdefault('NO_AT_BRIDGE','1')
 
 from gi.repository import Gio, GLib
+import accent
 from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
+from focus import Focus
 from hub import Hub
 from instances import panels
 from levels import Levels
@@ -19,8 +21,6 @@ from spectrum import Spectrum, PLAYER, PATH
 from workspaces import Preview
 from selection import Selection
 from volume import Volume
-
-NOTE = '  %{F#8dccff}%{F-}  '
 
 
 def panel_action(pid, action):
@@ -37,7 +37,7 @@ class Desktop(Spectrum):
     def __init__(self):
         super().__init__()
         self.panel = None
-        self.crossings = None
+        self.crossings = self.focus = None
         self.volume = None
         self.levels = self.selection = self.hub = None
         self.dirty = None
@@ -61,10 +61,13 @@ class Desktop(Spectrum):
             self.music = Player(self.panel,self.bus)
             if not self.panel.lib.panel_grab():
                 raise RuntimeError('Alt+Shift+Button1 is already reserved')
-            self.hub = Hub(self.panel.lib)
+            self.hub = Hub(self.panel)
             self.crossings = Crossings(self.panel.lib, lambda: self.busy() or self.drag.source)
+            self.focus = Focus(self.panel, lambda: self.busy() or self.drag.source
+                               or self.music.get_visible() or self.peek.get_visible())
             self.levels = Levels(self.bus, self.busy)
             self.selection = Selection(self.panel)
+            self.recolor()
             GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
                               GLib.IO_IN|GLib.IO_ERR|GLib.IO_HUP,self.receive)
             self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
@@ -85,6 +88,20 @@ class Desktop(Spectrum):
     def publish_volume(self, label):
         self.hub.controls.pulse(label)
         broadcast('pulseaudio', label)
+
+    def recolor(self):
+        pixels = self.panel.wallpaper()
+        value = accent.extract(pixels) if pixels is not None else None
+        self.panel.publish_accent(value)
+        if accent.apply(value or accent.DEFAULT):
+            self.selection.recolor()
+            if not self.proc:
+                self.show('')
+            if self.hub.get_visible():
+                self.hub.redraw(*self.hub.cards)
+            for surface in (self.music, self.levels, self.peek):
+                if surface.get_visible():
+                    surface.queue_draw()
 
     def refresh_layout(self):
         # The primary event loop serves both bars, including empty workspaces.
@@ -119,6 +136,7 @@ class Desktop(Spectrum):
         broadcast('input-method', {1: 'EN', 2: '中'}.get(state, ''))
 
     def show(self,line):
+        NOTE = '  %{F'+accent.current+'}%{F-}  '
         super().show(line or NOTE)
 
     def refresh(self):
@@ -159,6 +177,7 @@ class Desktop(Spectrum):
             self.dirty = GLib.timeout_add(60,self.refresh_windows)
 
     def dismiss(self):
+        self.focus.dismiss()
         self.peek.dismiss()
         self.music.dismiss()
         self.drag.cancel()
@@ -169,12 +188,14 @@ class Desktop(Spectrum):
 
     def handle(self,kind,e):
         if kind=='K' and not self.blocked and not self.drag.source:
+            self.focus.dismiss()
             self.peek.dismiss()
             self.music.dismiss()
             self.levels.dismiss()
             self.crossings.reset()
             self.hub.shortcut(e.state)
         elif kind=='B':
+            self.focus.dismiss()
             self.drag.begin(e,not self.busy())
             self.peek.dismiss()
             self.music.dismiss()
@@ -184,7 +205,10 @@ class Desktop(Spectrum):
             self.drag.release(e.x,e.y)
         elif kind=='E':
             self.dismiss()
+        elif kind=='A':
+            self.focus.schedule()
         elif kind=='P' and not self.busy() and not self.drag.source:
+            self.focus.dismiss()
             self.peek.dismiss()
             if self.music.get_visible():
                 self.music.dismiss()
@@ -200,9 +224,11 @@ class Desktop(Spectrum):
         elif kind=='F':
             self.refresh_layout()
             self.selection.schedule()
+        elif kind=='I':
+            self.recolor()
         elif kind=='M':
             name = self.panel.wm_class(e.win)
-            if name in ('lumenlevel', 'lumenselection', 'lumenhub', 'lumenwallpreview'):
+            if name in ('lumenlevel', 'lumenselection', 'lumenhub', 'lumenwallpreview', 'lumenfocus'):
                 return
             if name == 'polybar':
                 self.selection.bars.add(e.win)
@@ -217,6 +243,8 @@ class Desktop(Spectrum):
                 self.dismiss()
             self.schedule()
         elif kind=='U':
+            if self.focus.active == e.win:
+                self.focus.invalidate()
             if e.win in self.selection.bars:
                 self.selection.bars.discard(e.win)
                 self.selection.schedule()
@@ -231,6 +259,9 @@ class Desktop(Spectrum):
             self.selection.schedule()
             self.schedule()
         elif kind=='R' or (kind=='C' and e.win in self.clients):
+            if (kind=='C' and e.win == self.focus.active and self.focus.target
+                    and self.panel.frame(e.win) != self.focus.target):
+                self.focus.invalidate()
             self.schedule()
 
     def receive(self,fd=None,condition=0):
@@ -265,6 +296,8 @@ class Desktop(Spectrum):
                 self.selection.close()
             if self.crossings:
                 self.crossings.close()
+            if self.focus:
+                self.focus.close()
             if self.volume:
                 self.volume.close()
             if self.panel:

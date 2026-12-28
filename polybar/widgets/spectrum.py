@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 from gi.repository import Gio, GLib
+import accent
 
 PREFIX = 'org.mpris.MediaPlayer2.'
 MUSIC = ('spotify', 'ncspot', 'cmus', 'audacious', 'strawberry', 'lollypop',
@@ -24,10 +25,11 @@ def meter(heights):
     if len(heights) != BARS:
         return ''
     parts = ['  %{T6}']
+    palette = accent.ramp or COLORS
     last = None
     for height in heights:
         h = max(FLOOR,min(PEAK,round(height)))
-        color = COLORS[(h-FLOOR)//5]
+        color = palette[(h-FLOOR)//5]
         if color!=last:
             parts.append('%{F'+color+'}')
             last = color

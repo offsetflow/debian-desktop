@@ -20,8 +20,8 @@ FREETYPEINC = /usr/include/freetype2
 
 # includes and libs
 LUMEN_INCLUDE = ../../picom/vendor/lumen/include
-INCS = -I${LUMEN_INCLUDE} -I${X11INC} -I${FREETYPEINC}
-LIBS = -L${X11LIB} -lX11 -lXrender -lX11-xcb -lxcb-composite -lxcb ${XINERAMALIBS} ${FREETYPELIBS}
+INCS = -I${LUMEN_INCLUDE} -I${X11INC} -I${FREETYPEINC} $(shell pkg-config --cflags cairo-xlib)
+LIBS = -L${X11LIB} -lX11 -lXext -lXrender -lX11-xcb -lxcb-composite -lxcb-damage -lxcb-render -lxcb -lcairo -lm ${XINERAMALIBS} ${FREETYPELIBS}
 
 # flags
 CPPFLAGS = -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_XOPEN_SOURCE=700L -DVERSION=\"${VERSION}\" ${XINERAMAFLAGS}

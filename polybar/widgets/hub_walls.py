@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+import time
 
 import gi
 gi.require_version('GdkPixbuf', '2.0')
@@ -15,6 +16,7 @@ EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}
 THUMB = (360, 216)
 PREVIEW = (2560, 1440)
 CACHE_LIMIT = 9
+SCROLL_TIME = .38
 
 
 def state(name):
@@ -93,6 +95,8 @@ class Walls:
         self.preview_requested = False
         self.preview = self._wanted = self._loaded = None
         self._cache, self._busy = {}, False
+        self._distance = self._when = 0
+        self.direction = 1
 
     def show(self, preview=False, index=None):
         self.preview_requested = preview
@@ -116,17 +120,39 @@ class Walls:
 
     def thumbnails(self):
         count = len(self.items)
-        indices = ([(self.index - 1) % count, self.index, (self.index + 1) % count]
-                   if count >= 3 else range(count))
-        return [(i, self._cache.get(self.items[i])) for i in indices]
+        radius = 2 if self.preview_requested else 1
+        indices = ([(self.index + i) % count for i in range(-radius, radius+1)]
+                   if count > radius*2 else range(count))
+        return [(i, self.thumbnail(i)) for i in indices]
+
+    def thumbnail(self, index):
+        return self._cache.get(self.items[index])
+
+    def offset(self, now=None):
+        if not self._distance:
+            return 0
+        elapsed = (time.monotonic() if now is None else now) - self._when
+        return self._distance * max(0, 1-elapsed/SCROLL_TIME)**3
 
     def move(self, delta):
         if self.items:
-            self.select((self.index + delta) % len(self.items))
+            self.select((self.index + delta) % len(self.items), delta)
 
-    def select(self, index):
+    def select(self, index, delta=None):
         if self.applying or not 0 <= index < len(self.items):
             return
+        if index != self.index:
+            count = len(self.items)
+            step = index - self.index
+            if delta is None:
+                delta = step if abs(step)*2 <= count else step - count*(1 if step > 0 else -1)
+            self.direction = 1 if delta > 0 else -1
+            # Keep the current fractional position through quick reversals.
+            # Small galleries are displayed in fixed order without wrapping.
+            now = time.monotonic()
+            remaining = self.offset(now) + (step if count < 5 else delta)
+            self._distance = max(-3, min(3, remaining))
+            self._when = now
         self.index = index
         self._wanted = self.items[index]
         if self._loaded != self._wanted:
@@ -161,7 +187,8 @@ class Walls:
             else:
                 self._cache[path] = image
                 if len(self._cache) > CACHE_LIMIT:
-                    del self._cache[next(iter(self._cache))]
+                    visible = {self.items[i] for i, _ in self.thumbnails()}
+                    del self._cache[next(p for p in self._cache if p not in visible)]
             self._load()
             self.changed()
 
@@ -189,7 +216,6 @@ class Walls:
             if ok:
                 self.current, self.live = path, False
                 self.applied()
-                self.notify('壁纸已应用')
             else:
                 self.notify('壁纸应用失败')
             self.changed()

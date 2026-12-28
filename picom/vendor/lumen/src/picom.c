@@ -3152,6 +3152,9 @@ static session_t *session_init(int argc, char **argv, Display *dpy,
 		goto err;
 	}
 
+	// The bar may already have published an accent before compositor startup.
+	ps->accent_stale = true;
+
 	// Query the size of the root window. We need the size information before any
 	// window can be managed.
 	auto r = XCB_AWAIT(xcb_get_geometry, ps->c.c, ps->c.screen_info->root);

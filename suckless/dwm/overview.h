@@ -1,33 +1,9 @@
-/* See LICENSE file for copyright and license details.
- * Keep the normal X event loop alive while the overview has the keyboard.
- * XRender takes one thumbnail per client on entry, including off-tag clients.
- */
+/* See LICENSE file. One named source per client, one live tile per membership.
+ * All X resources and the damage connection exist only during the overview. */
 #include <X11/Xlib-xcb.h>
 #include <xcb/composite.h>
-
-static Monitor *overviewmon;
-static Client *highlight;
-static Drw *overview4k;
-
-/* Cache one narrow title strip per scale. Keep the normal bar's fonts intact. */
-static Drw *
-overviewcanvas(Monitor *m)
-{
-	if (!dwm_hidpi(m->mw, m->mh))
-		return drw;
-	if (!overview4k) {
-		overview4k = drw_create(dpy, screen, root, m->mw, monitorpx(m, 32));
-		if (!drw_fontset_create(overview4k, overviewfonts, LENGTH(overviewfonts))) {
-			drw_free(overview4k);
-			overview4k = NULL;
-			return drw;
-		}
-	}
-	unsigned int height = MAX(monitorpx(m, 32), (int)overview4k->fonts->h + monitorpx(m, 12));
-	if (overview4k->w < (unsigned int)m->mw || overview4k->h < height)
-		drw_resize(overview4k, m->mw, height);
-	return overview4k;
-}
+#include <xcb/damage.h>
+#include "overview_ui.h"
 
 typedef struct {
 	xcb_pixmap_t image;
@@ -36,14 +12,69 @@ typedef struct {
 	xcb_get_geometry_cookie_t geometry;
 } ThumbnailRequest;
 
-/* Flush Xlib first, then pipeline the entire monitor on its shared connection.
- * Naming the redirected pixmap keeps off-tag and occluded windows intact. */
+typedef struct {
+	Window client;
+	Picture image;
+	int width, height, border;
+	xcb_damage_damage_t damage;
+	int dirty, invalid;
+} Source;
+
+typedef struct {
+	Box box;
+	int tag;
+	unsigned long z;
+	Window win;
+	Pixmap pixels;
+	Picture dst;
+	Source *source;
+} Card;
+
+static Monitor *overviewmon;
+static struct {
+	xcb_connection_t *watch;
+	int event, pending, rebuild;
+	long long refreshed;
+	Source *sources;
+	Card *cards, *selected, *pressed;
+	unsigned long raised;
+	int count, n, slot, px, py;
+	Window lift;
+} grid;
+
+static Window
+overlay(Box b, char *class, char *title)
+{
+	XSetWindowAttributes a = { .override_redirect = True, .background_pixel = 0x101d32 };
+	XClassHint hint = { "dwm-overview", class };
+	Window win = XCreateWindow(dpy, root, b.x, b.y, b.w, b.h, 0, CopyFromParent, InputOutput,
+				   CopyFromParent, CWOverrideRedirect | CWBackPixel, &a);
+	XSetClassHint(dpy, win, &hint);
+	XStoreName(dpy, win, title);
+	return win;
+}
+
+/* Queue every request before waiting for replies. The named pixmap remains
+ * valid even if a client exits or resizes before the next frame. */
 static void
-requestthumbnails(xcb_connection_t *xc, Monitor *m, ThumbnailRequest *requests)
+requestthumbnails(xcb_connection_t *xc, Monitor *m, ThumbnailRequest *requests, Source *sources)
 {
 	XFlush(dpy);
-	for (Client *c = m->clients; c; c = c->next, requests++) {
-		if (c->w <= 0 || c->h <= 0)
+	for (Client *c = m->clients; c; c = c->next, requests++, sources++) {
+		/* Moving a window preserves its named pixmap. A resize replaces
+		 * it. Transfer the subscription together with any pending damage. */
+		for (int j = 0; j < grid.n; j++) {
+			Source *old = &grid.sources[j];
+			if (old->client != c->win || !old->image || old->invalid ||
+			    (grid.watch && !old->damage) ||
+			    old->width != c->w || old->height != c->h || old->border != c->bw)
+				continue;
+			*sources = *old;
+			old->image = old->damage = None;
+			grid.pending |= sources->dirty;
+			break;
+		}
+		if (sources->image)
 			continue;
 		xcb_pixmap_t image = xcb_generate_id(xc);
 		if (image == (xcb_pixmap_t)-1)
@@ -56,259 +87,482 @@ requestthumbnails(xcb_connection_t *xc, Monitor *m, ThumbnailRequest *requests)
 	xcb_flush(xc);
 }
 
-static Pixmap
-thumbnail(xcb_connection_t *xc, ThumbnailRequest *request, Client *c, int w, int h, int title)
+static void
+namesource(xcb_connection_t *xc, ThumbnailRequest *request, Client *c, Source *src)
 {
-	XRenderPictFormat *fmt;
-	XRenderColor matte = {0x1515, 0x1b1b, 0x2929, 0xffff};
-	Pixmap out = None;
-	Picture src, dst;
-	char label[320];
-
-	/* Drain both replies even if the client vanished. They also fence the
-	 * earlier checked name request so checking it needs no extra round trip. */
+	src->client = c->win;
+	if (!request->image)
+		return;
 	xcb_get_window_attributes_reply_t *a =
-		xcb_get_window_attributes_reply(xc, request->attributes, NULL);
+	    xcb_get_window_attributes_reply(xc, request->attributes, NULL);
 	xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(xc, request->geometry, NULL);
 	xcb_generic_error_t *err = xcb_request_check(xc, request->name);
-	if (err || !a || !g || a->map_state != XCB_MAP_STATE_VIEWABLE ||
-	    a->visual != XVisualIDFromVisual(c->visual) || !g->width || !g->height)
-		goto done;
-	if (!(fmt = XRenderFindVisualFormat(dpy, c->visual)))
-		goto done;
-
-	out = XCreatePixmap(dpy, root, w, h, DefaultDepth(dpy, screen));
-	src = XRenderCreatePicture(dpy, request->image, fmt, 0, NULL);
-	dst = XRenderCreatePicture(dpy, out, XRenderFindVisualFormat(dpy,
-		DefaultVisual(dpy, screen)), 0, NULL);
-	XRenderFillRectangle(dpy, PictOpSrc, dst, &matte, 0, 0, w, h);
-	XTransform scale = {{
-		{ XDoubleToFixed((double)g->width / w), 0, XDoubleToFixed(g->border_width) },
-		{ 0, XDoubleToFixed((double)g->height / (h - title)), XDoubleToFixed(g->border_width) },
-		{ 0, 0, XDoubleToFixed(1) }
-	}};
-	XRenderSetPictureTransform(dpy, src, &scale);
-	XRenderSetPictureFilter(dpy, src, FilterBilinear, NULL, 0);
-	XRenderComposite(dpy, PictOpOver, src, None, dst, 0, 0, 0, 0, 0, title, w, h - title);
-	XRenderFreePicture(dpy, src);
-	XRenderFreePicture(dpy, dst);
-
-	if (title) {
-		Drw *canvas = overviewcanvas(c->mon);
-		unsigned int i;
-		for (i = 0; i < LENGTH(tags) && !(c->tags & (1U << i)); ++i);
-		snprintf(label, sizeof label, "%u   %s", i + 1, c->name);
-		drw_setscheme(canvas, scheme[SchemeOverview]);
-		drw_text(canvas, 0, 0, w, title, monitorpx(c->mon, 14), label, 0);
-		XSetForeground(dpy, canvas->gc, 0x8cc8ff);
-		XFillRectangle(dpy, canvas->drawable, canvas->gc, 0, 0, monitorpx(c->mon, 4), title);
-		XCopyArea(dpy, canvas->drawable, out, canvas->gc, 0, 0, w, title, 0, 0);
+	XRenderPictFormat *fmt = XRenderFindVisualFormat(dpy, c->visual);
+	if (!err && a && g && fmt && a->map_state == XCB_MAP_STATE_VIEWABLE &&
+	    a->visual == XVisualIDFromVisual(c->visual) && g->width && g->height) {
+		src->image = XRenderCreatePicture(dpy, request->image, fmt, 0, NULL);
+		src->width = g->width;
+		src->height = g->height;
+		src->border = g->border_width;
+		XRenderSetPictureFilter(dpy, src->image, FilterBilinear, NULL, 0);
+		if (grid.watch) {
+			src->damage = xcb_generate_id(grid.watch);
+			xcb_damage_create(grid.watch, src->damage, c->win,
+					  XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
+		}
 	}
-done:
 	if (!err)
 		XFreePixmap(dpy, request->image);
 	free(err);
 	free(g);
 	free(a);
-	return out;
 }
 
 static void
-sethighlight(Client *c, int selected)
+thumbnail(Card *card)
 {
-	if (!c || !c->preview.win)
+	Source *s = card->source;
+	int w = card->box.w, h = card->box.h;
+	XRenderColor matte = { 0x1515, 0x2222, 0x3737, 0xffff };
+	XRenderFillRectangle(dpy, PictOpSrc, card->dst, &matte, 0, 0, w, h);
+	if (s->image) {
+		double ratio = MIN((double)w / s->width, (double)h / s->height);
+		int width = MAX(1, (int)round(s->width * ratio));
+		int height = MAX(1, (int)round(s->height * ratio));
+		XTransform scale = { { { XDoubleToFixed((double)s->width / width), 0,
+					 XDoubleToFixed(s->border) },
+				       { 0, XDoubleToFixed((double)s->height / height),
+					 XDoubleToFixed(s->border) },
+				       { 0, 0, XDoubleToFixed(1) } } };
+		XRenderSetPictureTransform(dpy, s->image, &scale);
+		XRenderComposite(dpy, PictOpOver, s->image, None, card->dst, 0, 0, 0, 0,
+				 (w - width) / 2, (h - height) / 2, width, height);
+	}
+	XClearWindow(dpy, card->win);
+}
+
+static void
+stopdrag(void)
+{
+	grid.pressed = NULL;
+	if (grid.lift)
+		XDestroyWindow(dpy, grid.lift);
+	grid.lift = None;
+}
+
+static void
+freecards(Card *cards, int count, Source *sources, int n)
+{
+	for (int i = 0; i < count; i++) {
+		if (cards[i].win)
+			XDestroyWindow(dpy, cards[i].win);
+		if (cards[i].dst)
+			XRenderFreePicture(dpy, cards[i].dst);
+		if (cards[i].pixels)
+			XFreePixmap(dpy, cards[i].pixels);
+	}
+	for (int i = 0; i < n; i++) {
+		if (sources[i].image)
+			XRenderFreePicture(dpy, sources[i].image);
+		if (grid.watch && sources[i].damage)
+			xcb_damage_destroy(grid.watch, sources[i].damage);
+	}
+	free(cards);
+	free(sources);
+}
+
+/* Let Xlib keep its native event queue. The independent DAMAGE socket wakes
+ * poll only for modified clients. Disconnecting releases all subscriptions. */
+static void
+watchclients(void)
+{
+	/* unmanage() may have a buffered UngrabServer, especially when closing
+	 * the last visible window. Release it before connecting another client. */
+	if (grid.watch)
 		return;
-	publishmotion(c->preview.win, c->mon, DWM_CARD, selected ? DWM_SELECTED : 0,
-		c->win, NULL);
-	XSetWindowBorder(dpy, c->preview.win, selected ? 0x82c6ff : 0x374155);
-	if (selected)
-		XRaiseWindow(dpy, c->preview.win);
+	XFlush(dpy);
+	grid.watch = xcb_connect(DisplayString(dpy), NULL);
+	const xcb_query_extension_reply_t *ext = xcb_get_extension_data(grid.watch, &xcb_damage_id);
+	if (ext && ext->present) {
+		grid.event = ext->first_event + XCB_DAMAGE_NOTIFY;
+		xcb_damage_query_version_reply_t *v = xcb_damage_query_version_reply(
+		    grid.watch, xcb_damage_query_version(grid.watch, 1, 1), NULL);
+		if (v) {
+			free(v);
+			return;
+		}
+	}
+	xcb_disconnect(grid.watch);
+	grid.watch = NULL;
 }
 
 static void
-selectcard(Client *c)
+selectcard(int slot, Card *card)
 {
-	if (!c || c == highlight || !c->preview.win)
+	Monitor *m = overviewmon;
+	if (grid.slot != slot) {
+		grid.slot = slot;
+		deck.fromx = deck.fx;
+		deck.fromy = deck.fy;
+		deck.start = deck.next = overviewms();
+	}
+	if (card == grid.selected)
 		return;
-	sethighlight(highlight, 0);
-	highlight = c;
-	sethighlight(c, 1);
+	if (grid.selected)
+		publishmotion(grid.selected->win, m, DWM_CARD, 0, grid.selected->source->client,
+			      NULL);
+	grid.selected = card;
+	if (card) {
+		publishmotion(card->win, m, DWM_CARD, DWM_SELECTED, card->source->client, NULL);
+		XRaiseWindow(dpy, card->win);
+		card->z = ++grid.raised;
+	}
+}
+
+static Card *
+firstcard(int slot, Window prefer)
+{
+	Card *first = NULL;
+	for (int i = 0; i < grid.count; i++) {
+		Card *p = grid.cards + i;
+		if (p->tag != slot)
+			continue;
+		if (p->source->client == prefer)
+			return p;
+		if (!first)
+			first = p;
+	}
+	return first;
+}
+
+/* Visible windows and floating windows keep their actual arrangement. For
+ * parked tiles reconstruct the layout: a shared client only has one live X
+ * geometry, even when its other workspace has a different number of panes. */
+static Box
+cardbounds(Monitor *m, Client *c, int slot, int n, int index)
+{
+	Box area = deck.slots[slot];
+	int gutter = MAX(2, deck.pad / 2);
+	int w = area.w - 2 * gutter, h = area.h - 2 * gutter;
+	Box b = { 0, 0, w, h };
+	void (*layout)(Monitor *) = m->lt[m->sellt]->arrange;
+	if (c->isfloating || !layout || m->tagset[m->seltags] == (1U << slot)) {
+		b.w = MIN(w, WIDTH(c) * w / m->ww);
+		b.h = MIN(h, HEIGHT(c) * h / m->wh);
+		b.x = MAX(0, MIN(w - b.w, (c->x - m->wx) * w / m->ww));
+		b.y = MAX(0, MIN(h - b.h, (c->y - m->wy) * h / m->wh));
+	} else if (n > 1 && layout == tile) {
+		int masters = MIN(n, m->nmaster);
+		int left = index < masters;
+		int split = n == masters ? w : masters ? (int)(w * m->mfact) : 0;
+		int rows = left ? masters : n - masters;
+		b.x = left ? 0 : split;
+		b.w = left ? split : w - split;
+		b.y = (left ? index : index - masters) * h / rows;
+		b.h = h / rows;
+	} else if (n > 1 && layout == magicgrid) {
+		int cols = (int)ceil(sqrt(n)), rows = (n + cols - 1) / cols;
+		int last = index / cols == rows - 1 ? cols * rows - n : 0;
+		b.w = w / cols;
+		b.h = n == 2 ? h * .65 : h / rows;
+		b.x = (index % cols) * b.w + last * b.w / 2;
+		b.y = n == 2 ? (h - b.h) / 2 : (index / cols) * b.h;
+	}
+	b.x += m->wx + area.x + gutter + gutter / 2;
+	b.y += m->wy + area.y + gutter + gutter / 2;
+	b.w = MAX(2, b.w - gutter);
+	b.h = MAX(2, b.h - gutter);
+	return b;
 }
 
 static void
-clearoverview(Monitor *m, Client *selected)
+buildcards(Window prefer, unsigned int slots)
 {
-	XEvent ev;
-	Client *c;
+	Monitor *m = overviewmon;
+	int n = 0, count = 0, totals[TAGSLENGTH] = { 0 }, pos[TAGSLENGTH] = { 0 };
+	stopdrag();
+	grid.selected = NULL;
+	grid.pending = grid.rebuild = 0;
+	for (Client *c = m->clients; c; c = c->next) {
+		n++;
+		for (int j = 0; j < deck.count; j++)
+			if (c->tags & (1U << j)) {
+				count++;
+				totals[j] += !c->isfloating;
+			}
+	}
+	watchclients();
+	Source *sources = ecalloc(MAX(n, 1), sizeof *sources);
+	Card *cards = ecalloc(MAX(count, 1), sizeof *cards);
+	ThumbnailRequest *requests = ecalloc(MAX(n, 1), sizeof *requests);
+	xcb_connection_t *xc = XGetXCBConnection(dpy);
+	requestthumbnails(xc, m, requests, sources);
+	int i = 0, k = 0;
+	for (Client *c = m->clients; c; c = c->next, i++) {
+		int reused = sources[i].image != None;
+		if (!reused)
+			namesource(xc, &requests[i], c, &sources[i]);
+		for (int j = 0; j < deck.count; j++) {
+			if (!(c->tags & (1U << j)))
+				continue;
+			Card *p = &cards[k++];
+			p->source = &sources[i];
+			p->tag = j;
+			Box b = cardbounds(m, c, j, totals[j], pos[j]);
+			pos[j] += !c->isfloating;
+			p->box = b;
+			/* Reuse the X window across drops, so Lumen can interpolate
+			 * from its current position rather than replaying entry. */
+			Card *old = firstcard(j, c->win);
+			if (!old || old->source->client != c->win) {
+				old = NULL;
+				for (int t = 0; t < grid.count; t++)
+					if (grid.cards[t].win &&
+					    grid.cards[t].source->client == c->win &&
+					    !(c->tags & (1U << grid.cards[t].tag))) {
+						old = &grid.cards[t];
+						break;
+					}
+			}
+			if (old && old->win) {
+				p->win = old->win;
+				old->win = None;
+				if (b.x != old->box.x || b.y != old->box.y ||
+				    b.w != old->box.w || b.h != old->box.h)
+					XMoveResizeWindow(dpy, p->win, b.x, b.y, b.w, b.h);
+				if (b.w == old->box.w && b.h == old->box.h) {
+					p->pixels = old->pixels;
+					p->dst = old->dst;
+					old->pixels = old->dst = None;
+				}
+			} else {
+				p->win = overlay(b, "DwmOverviewCard", "dwm thumbnail");
+			}
+			int repaint = !p->pixels || !reused;
+			if (!p->pixels) {
+				p->pixels = XCreatePixmap(dpy, root, b.w, b.h, DefaultDepth(dpy, screen));
+				p->dst = XRenderCreatePicture(
+				    dpy, p->pixels,
+				    XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen)), 0, NULL);
+				XSetWindowBackgroundPixmap(dpy, p->win, p->pixels);
+			}
+			if (repaint)
+				thumbnail(p);
+			publishmotion(p->win, m, DWM_CARD, 0, c->win, NULL);
+		}
+	}
+	free(requests);
+	freecards(grid.cards, grid.count, grid.sources, grid.n);
+	if (grid.watch)
+		xcb_flush(grid.watch);
+	grid.cards = cards;
+	grid.count = count;
+	grid.sources = sources;
+	grid.n = n;
+	paintdeck(m, slots);
+	XMapRaised(dpy, overviewwin);
+	/* Mirror the stacking order for pointer hits, including overlapping
+	 * floats and monocle cards after several keyboard selections. */
+	grid.raised = 0;
+	for (int j = count - 1; j >= 0; j--) {
+		XMapRaised(dpy, cards[j].win);
+		cards[j].z = ++grid.raised;
+	}
+	for (Client *c = m->clients; c; c = c->next)
+		if (c->isfloating)
+			for (int j = 0; j < count; j++)
+				if (cards[j].source->client == c->win) {
+					XRaiseWindow(dpy, cards[j].win);
+					cards[j].z = ++grid.raised;
+				}
+	selectcard(grid.slot, firstcard(grid.slot, prefer));
+	if (deck.frame)
+		XMapRaised(dpy, deck.frame);
+}
 
+static void
+clearoverview(int slot, Card *selected)
+{
+	Monitor *m = overviewmon;
+	Client *c = selected ? wintoclient(selected->source->client) : NULL;
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
-	overviewmon = NULL;
-	highlight = NULL;
-	/* Update destinations before the preview windows leave the X stack. */
-	if (selected) {
-		Arg arg = { .ui = selected->tags };
-		selmon = m;
+	stopdrag();
+	if (slot >= 0) {
+		Arg arg = { .ui = 1U << slot };
 		overviewtransition = 1;
-		if (!ISVISIBLE(selected))
-			view(&arg);
-		focus(selected);
+		if (selmon != m) {
+			unfocus(selmon->sel, 1);
+			selmon = m;
+		}
+		view(&arg);
+		focus(c);
 		restack(m);
 		overviewtransition = 0;
 	}
-	for (c = m->clients; c; c = c->next) {
-		if (c->preview.win)
-			XDestroyWindow(dpy, c->preview.win);
-		c->preview.win = None;
-	}
-	if (overviewwin)
-		XDestroyWindow(dpy, overviewwin);
+	freecards(grid.cards, grid.count, grid.sources, grid.n);
+	if (grid.watch)
+		xcb_disconnect(grid.watch);
+	freedeck();
+	if (deck.frame)
+		XDestroyWindow(dpy, deck.frame);
+	XDestroyWindow(dpy, overviewwin);
 	overviewwin = None;
+	overviewmon = NULL;
+	memset(&grid, 0, sizeof grid);
+	memset(&deck, 0, sizeof deck);
 	XSync(dpy, False);
-	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev));
+	XEvent ev;
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev))
+		;
 }
 
-/* Choose the largest non-overlapping landscape cells that fit this monitor.
- * Each image retains its own aspect ratio, including portrait terminals. */
-static int
-setpreviewwins(Monitor *m)
+static void
+openoverview(Monitor *m)
 {
-	XClassHint backdrop = {"dwm-overview", "DwmOverviewBackdrop"};
-	XClassHint card = {"dwm-overview-card", "DwmOverviewCard"};
-	XSetWindowAttributes attrs = { .override_redirect = True };
-	int n = 0, cols = 1, rows, i = 0, best = 0, count = 0;
-	int gap = MAX(16, MIN(36, m->ww / 44));
-	int outer = MAX(26, m->wh / 15);
-	int cellw, cellh;
-	Client *c;
-
-	for (c = m->clients; c; c = c->next)
-		n++;
-	if (!n)
-		return 0;
-	for (int k = 1; k <= n; k++) {
-		int r = (n + k - 1) / k;
-		int maxw = (m->ww - 2 * outer - (k - 1) * gap) / k;
-		int maxh = (m->wh - 2 * outer - (r - 1) * gap) / r;
-		int unit = MIN(maxw, maxh * 15 / 10);
-		if (unit > best) {
-			cols = k;
-			best = unit;
-		}
-	}
-	if (best < 44)
-		return 0;
-	rows = (n + cols - 1) / cols;
-	cellw = MIN((m->ww - 2 * outer - (cols - 1) * gap) / cols, m->ww * 72 / 100);
-	cellh = MIN((m->wh - 2 * outer - (rows - 1) * gap) / rows, m->wh * 74 / 100);
-
-	int title = cellh > monitorpx(m, 78) ? (int)overviewcanvas(m)->h : 0;
-	int maxw = cellw - 6, maxh = cellh - title - 6;
-	xcb_connection_t *xc = XGetXCBConnection(dpy);
-	if (!xc || maxw < 8 || maxh < 8)
-		return 0;
-	ThumbnailRequest *requests = ecalloc(n, sizeof *requests);
-	requestthumbnails(xc, m, requests);
-	for (c = m->clients; c; c = c->next, i++) {
-		if (!requests[i].image)
-			continue;
-		int row = i / cols, rowcount = MIN(cols, n - row * cols);
-		double ratio = MIN((double)maxw / c->w, (double)maxh / c->h);
-		int w = MAX(2, (int)(c->w * ratio));
-		int h = MAX(2, (int)(c->h * ratio)) + title;
-		Pixmap pixmap = thumbnail(xc, &requests[i], c, w, h, title);
-		if (!pixmap)
-			continue;
-		Preview *p = &c->preview;
-		p->w = w;
-		p->h = h;
-		p->x = m->wx + (m->ww - rowcount * (cellw + gap) + gap) / 2
-			+ (i % cols) * (cellw + gap) + (cellw - w - 4) / 2;
-		p->y = m->wy + (m->wh - rows * (cellh + gap) + gap) / 2
-			+ row * (cellh + gap) + (cellh - h - 4) / 2;
-		p->win = XCreateSimpleWindow(dpy, root, p->x, p->y, w, h, 2, 0x374155, 0x151b29);
-		XChangeWindowAttributes(dpy, p->win, CWOverrideRedirect, &attrs);
-		XSetClassHint(dpy, p->win, &card);
-		XStoreName(dpy, p->win, "dwm thumbnail");
-		XSelectInput(dpy, p->win, ButtonPressMask|PointerMotionMask);
-		XSetWindowBackgroundPixmap(dpy, p->win, pixmap);
-		XFreePixmap(dpy, pixmap);
-		publishmotion(p->win, m, DWM_CARD, 0, c->win, NULL);
-		count++;
-	}
-	free(requests);
-	if (!count)
-		return 0;
-	overviewwin = XCreateSimpleWindow(dpy, root, m->wx, m->wy, m->ww, m->wh,
-		0, 0, 0x0b1323);
-	XChangeWindowAttributes(dpy, overviewwin, CWOverrideRedirect, &attrs);
-	XSetClassHint(dpy, overviewwin, &backdrop);
-	XStoreName(dpy, overviewwin, "dwm overview");
-	XSelectInput(dpy, overviewwin, ButtonPressMask|PointerMotionMask);
+	unsigned int used = m->tagset[m->seltags];
+	for (Client *c = m->clients; c; c = c->next)
+		used |= c->tags;
+	if (!workspacegrid(m, (used >> 6) ? TAGSLENGTH : MIN(6, TAGSLENGTH)))
+		return;
+	overviewmon = m;
+	deck.accent = wallpaperaccent;
+	grid.slot = monitortodesktop(m) % TAGSLENGTH;
+	overviewwin =
+	    overlay((Box){ m->wx, m->wy, m->ww, m->wh }, "DwmOverviewBackdrop", "dwm overview");
 	publishmotion(overviewwin, m, DWM_SHADE, 0, None, NULL);
-	XMapRaised(dpy, overviewwin);
-	for (c = m->clients; c; c = c->next)
-		if (c->preview.win)
-			XMapRaised(dpy, c->preview.win);
-	return count;
+	if (XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime) !=
+		GrabSuccess ||
+	    XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync, None,
+			 cursor[CurNormal]->cursor, CurrentTime) != GrabSuccess) {
+		clearoverview(-1, NULL);
+		return;
+	}
+	makeframe(m);
+	moveframe(m, grid.slot, overviewms());
+	buildcards(m->sel ? m->sel->win : None, TAGMASK);
 }
 
 static void
 previewallwin(const Arg *arg)
 {
-	Monitor *m = selmon;
 	(void)arg;
-	if (overviewmon || !m->clients || !setpreviewwins(m))
-		return;
-	if (XGrabKeyboard(dpy, root, False, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess ||
-	    XGrabPointer(dpy, root, False, MOUSEMASK, GrabModeAsync, GrabModeAsync,
-	                 None, cursor[CurNormal]->cursor, CurrentTime) != GrabSuccess) {
-		clearoverview(m, NULL);
-		return;
-	}
-	overviewmon = m;
-	selectcard(m->sel);
-	if (!highlight)
-		for (Client *c = m->clients; c && !highlight; c = c->next)
-			selectcard(c);
+	if (!overviewmon)
+		openoverview(selmon);
 }
 
-static Client *
+static int
+inside(Box b, int x, int y)
+{
+	return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+}
+
+static int
+slotat(int x, int y)
+{
+	for (int i = 0; i < deck.count; i++) {
+		Box b = deck.slots[i];
+		b.h += (int)(39 * deck.scale);
+		if (inside(b, x - overviewmon->wx, y - overviewmon->wy))
+			return i;
+	}
+	return -1;
+}
+
+static Card *
 cardat(int x, int y)
 {
-	for (Client *c = overviewmon->clients; c; c = c->next) {
-		Preview p = c->preview;
-		int dx = c == highlight ? p.w / 50 : 0;
-		int dy = c == highlight ? p.h / 50 : 0;
-		if (p.win && x >= p.x - dx && x < p.x + p.w + 4 + dx &&
-		    y >= p.y - dy && y < p.y + p.h + 4 + dy)
-			return c;
+	Card *top = NULL;
+	for (int i = 0; i < grid.count; i++) {
+		Card *p = &grid.cards[i];
+		if ((!top || p->z > top->z) && inside(p->box, x, y))
+			top = p;
 	}
-	return NULL;
+	return top;
 }
 
 static void
 cyclecard(int reverse)
 {
-	Client *prev = NULL, *next = NULL;
-	for (Client *c = overviewmon->clients; c; c = c->next) {
-		if (!c->preview.win)
-			continue;
-		if (reverse && c == highlight && prev) {
-			next = prev;
-			break;
-		}
-		if (!reverse && prev == highlight) {
-			next = c;
-			break;
-		}
-		prev = c;
+	if (!grid.count)
+		return;
+	int i = grid.selected ? grid.selected - grid.cards : (reverse ? 0 : -1);
+	Card *p = grid.cards + ((i + grid.count + (reverse ? -1 : 1)) % grid.count);
+	selectcard(p->tag, p);
+}
+
+static void
+dropcard(int slot)
+{
+	Card *p = grid.pressed;
+	Client *c = p ? wintoclient(p->source->client) : NULL;
+	stopdrag();
+	if (!c)
+		return;
+	if (slot < 0 || slot == p->tag) {
+		selectcard(p->tag, p);
+		return;
 	}
-	if (reverse && !next)
-		next = prev;
-	if (!next)
-		for (next = overviewmon->clients; next && !next->preview.win; next = next->next);
-	selectcard(next);
+	/* Move only the dragged membership. A shared window keeps its other tags. */
+	c->tags = (c->tags & ~(1U << p->tag)) | (1U << slot);
+	overviewtransition = 1;
+	if (selmon == overviewmon && (!selmon->sel || !ISVISIBLE(selmon->sel)))
+		focus(NULL);
+	arrange(overviewmon);
+	setdesktopnames();
+	overviewtransition = 0;
+	selectcard(slot, NULL);
+	buildcards(c->win, (1U << p->tag) | (1U << slot));
+}
+
+static void
+hovercard(int x, int y)
+{
+	int slot = slotat(x, y);
+	if (grid.pressed) {
+		Card *p = grid.pressed;
+		Box b = p->box;
+		if (!grid.lift && abs(x - grid.px) + abs(y - grid.py) < monitorpx(overviewmon, 7))
+			return;
+		int dx = x - grid.px, dy = y - grid.py;
+		if (!grid.lift) {
+			grid.lift = overlay(b, "DwmOverviewLift", "move thumbnail");
+			XSetWindowBackgroundPixmap(dpy, grid.lift, p->pixels);
+			XMapRaised(dpy, grid.lift);
+		}
+		XMoveWindow(dpy, grid.lift, b.x + dx, b.y + dy);
+		if (slot >= 0)
+			selectcard(slot, NULL);
+	} else if (slot >= 0) {
+		Card *p = cardat(x, y);
+		selectcard(slot, p ? p : firstcard(slot, None));
+	}
+}
+
+static void
+switchdeck(void)
+{
+	Monitor *next = overviewmon->next ? overviewmon->next : mons;
+	if (next == overviewmon)
+		return;
+	clearoverview(-1, NULL);
+	openoverview(next);
+}
+
+static void
+expanddeck(void)
+{
+	Monitor *m = overviewmon;
+	if (deck.count == TAGSLENGTH || !workspacegrid(m, TAGSLENGTH))
+		return;
+	if (deck.frame)
+		XDestroyWindow(dpy, deck.frame);
+	deck.frame = None;
+	deck.start = 0;
+	freedeck();
+	makeframe(m);
+	moveframe(m, grid.slot, overviewms());
+	buildcards(grid.selected ? grid.selected->source->client : None, TAGMASK);
 }
 
 static int
@@ -317,44 +571,166 @@ overviewevent(XEvent *e)
 	Monitor *m = overviewmon;
 	if (!m)
 		return 0;
+	int x, y, slot;
+	Card *p;
 	switch (e->type) {
 	case KeyPress: {
 		KeySym k = XLookupKeysym(&e->xkey, 0);
-		if (k == XK_Escape)
-			clearoverview(m, NULL);
+		if (k == XK_l && CLEANMASK(e->xkey.state) == (MODKEY | ShiftMask)) {
+			clearoverview(-1, NULL);
+			return 0;
+		} else if (k == XK_Escape && grid.lift) {
+			p = grid.pressed;
+			stopdrag();
+			selectcard(p->tag, p);
+		} else if (k == XK_Escape)
+			clearoverview(-1, NULL);
+		else if (grid.pressed)
+			return 1;
 		else if (k == XK_Return || k == XK_KP_Enter ||
-		         (k == XK_a && CLEANMASK(e->xkey.state) == MODKEY))
-			clearoverview(m, highlight);
-		else if (k == XK_Tab || k == XK_Right || k == XK_Left || k == XK_Down || k == XK_Up)
-			cyclecard(k == XK_Left || k == XK_Up || (e->xkey.state & ShiftMask));
+			 (k == XK_a && CLEANMASK(e->xkey.state) == MODKEY))
+			clearoverview(grid.slot, grid.selected);
+		else if (k == XK_Tab)
+			cyclecard(e->xkey.state & ShiftMask);
+		else if (k == XK_space && !CLEANMASK(e->xkey.state))
+			expanddeck();
+		else if (k >= XK_1 && k <= XK_9 && k - XK_1 < TAGSLENGTH)
+			clearoverview(k - XK_1, firstcard(k - XK_1, None));
+		else if (k == XK_comma || k == XK_period)
+			switchdeck();
+		else if (k == XK_Right || k == XK_Left || k == XK_Up || k == XK_Down) {
+			int delta = k == XK_Right ? 1 : k == XK_Left ? -1 : k == XK_Down ? 3 : -3;
+			slot = (grid.slot + deck.count + delta) % deck.count;
+			selectcard(slot, firstcard(slot, None));
+		}
 		return 1;
 	}
 	case ButtonPress:
+		x = e->xbutton.x_root;
+		y = e->xbutton.y_root;
+		slot = slotat(x, y);
+		p = cardat(x, y);
+		if (grid.pressed)
+			return 1;
 		if (e->xbutton.button == Button4 || e->xbutton.button == Button5)
 			cyclecard(e->xbutton.button == Button4);
-		else
-			clearoverview(m, e->xbutton.button == Button1
-				? cardat(e->xbutton.x_root, e->xbutton.y_root) : NULL);
+		else if (e->xbutton.button == Button2) {
+			/* Respect save prompts and never XKillClient a shared process. */
+			Client *c = p ? wintoclient(p->source->client) : NULL;
+			if (c)
+				sendevent(c, wmatom[WMDelete]);
+		} else if (e->xbutton.button != Button1)
+			clearoverview(-1, NULL);
+		else if (inside(deck.device, x - m->wx, y - m->wy))
+			switchdeck();
+		else if (p) {
+			grid.px = x;
+			grid.py = y;
+			grid.pressed = p;
+			selectcard(p->tag, p);
+		} else
+			clearoverview(slot, NULL);
+		return 1;
+	case ButtonRelease:
+		if (e->xbutton.button == Button1 && grid.pressed) {
+			slot = slotat(e->xbutton.x_root, e->xbutton.y_root);
+			if (grid.lift)
+				dropcard(slot);
+			else
+				clearoverview(grid.pressed->tag, grid.pressed);
+		}
 		return 1;
 	case MotionNotify:
-		selectcard(cardat(e->xmotion.x_root, e->xmotion.y_root));
+		hovercard(e->xmotion.x_root, e->xmotion.y_root);
 		return 1;
-	case EnterNotify: case LeaveNotify: case FocusIn: case ButtonRelease:
+	case EnterNotify:
+	case LeaveNotify:
+	case FocusIn:
 		return 1;
+	case MapNotify:
+		if (e->xmap.override_redirect && wmclasscontains(e->xmap.window, "i3lock", ""))
+			clearoverview(-1, NULL);
+		break;
 	case DestroyNotify:
-		if (wintoclient(e->xdestroywindow.window))
-			clearoverview(m, NULL);
+	case UnmapNotify: {
+		Window win = e->type == DestroyNotify ? e->xdestroywindow.window : e->xunmap.window;
+		Client *c = wintoclient(win);
+		if (c && c->mon == m)
+			grid.rebuild = 1;
 		break;
-	case UnmapNotify:
-		if (wintoclient(e->xunmap.window))
-			clearoverview(m, NULL);
+	}
+	case ConfigureNotify:
+		if (e->xconfigure.window == root)
+			clearoverview(-1, NULL);
+		else
+			for (int j = 0; j < grid.n; j++) {
+				Source *s = &grid.sources[j];
+				if (s->client == e->xconfigure.window && s->image &&
+				    (s->width != e->xconfigure.width ||
+				     s->height != e->xconfigure.height ||
+				     s->border != e->xconfigure.border_width))
+					s->invalid = grid.rebuild = 1;
+			}
 		break;
-	case MapRequest: case ClientMessage: case ConfigureNotify:
-		if (e->type == MapRequest ||
-		    (e->type == ClientMessage && e->xclient.message_type == netatom[NetCurrentDesktop]) ||
-		    (e->type == ConfigureNotify && e->xconfigure.window == root))
-			clearoverview(m, NULL);
+	case MapRequest:
+	case ClientMessage:
+		if (e->type == MapRequest || e->xclient.message_type == netatom[NetCurrentDesktop])
+			clearoverview(-1, NULL);
 		break;
 	}
 	return 0;
+}
+
+/* NonEmpty damage stays latched until this frame is sampled. A busy terminal
+ * therefore costs at most one scaled copy per card per frame, without polling
+ * static windows. The clock is the only wakeup when everything is still. */
+static int
+overviewtick(void)
+{
+	long long now = overviewms();
+	if (grid.rebuild)
+		buildcards(grid.selected ? grid.selected->source->client : None, TAGMASK);
+	if (grid.watch) {
+		xcb_generic_event_t *ev;
+		while ((ev = xcb_poll_for_event(grid.watch))) {
+			if ((ev->response_type & 127) == grid.event) {
+				xcb_damage_notify_event_t *note = (void *)ev;
+				for (int j = 0; j < grid.n; j++)
+					if (grid.sources[j].damage == note->damage)
+						grid.sources[j].dirty = grid.pending = 1;
+			}
+			free(ev);
+		}
+		if (xcb_connection_has_error(grid.watch)) {
+			xcb_disconnect(grid.watch);
+			grid.watch = NULL;
+			for (int j = 0; j < grid.n; j++)
+				grid.sources[j].damage = None;
+		}
+	}
+	if (grid.pending && now - grid.refreshed >= 16) {
+		for (int j = 0; j < grid.n; j++)
+			if (grid.watch && grid.sources[j].dirty)
+				xcb_damage_subtract(grid.watch, grid.sources[j].damage, None, None);
+		if (grid.watch)
+			xcb_flush(grid.watch);
+		for (int i = 0; i < grid.count; i++)
+			if (grid.cards[i].source->dirty)
+				thumbnail(&grid.cards[i]);
+		for (int j = 0; j < grid.n; j++)
+			grid.sources[j].dirty = 0;
+		grid.pending = 0;
+		grid.refreshed = now;
+	}
+	if (deck.next && now >= deck.next)
+		moveframe(overviewmon, grid.slot, now);
+	time_t wall = time(NULL);
+	if (wall / 60 != deck.minute)
+		refreshclock(overviewmon, wall);
+	int timeout = (60 - wall % 60) * 1000;
+	if (grid.pending)
+		timeout = MIN(timeout, grid.refreshed + 16 - now);
+	if (deck.next)
+		timeout = MIN(timeout, deck.next - now);
+	return MAX(0, timeout);
 }

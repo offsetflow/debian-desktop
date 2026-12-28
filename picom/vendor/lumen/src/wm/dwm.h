@@ -37,6 +37,7 @@ struct dwm_motion {
 	int64_t start_ms;
 	int64_t focus_start;
 	float focus, focus_from;
+	uint32_t accent;
 	enum dwm_shadow shadow;
 	bool styled, focused, fading, glass, lightweight;
 	int duration;

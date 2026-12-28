@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cairo
 from input import Gdk, button, click, combo, d, key, lib, move, out, root, until, wait, windows
@@ -20,6 +21,9 @@ for command in ('nmcli', 'bluetoothctl', 'pamixer', 'systemd-inhibit'):
 sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
 from cover import landscape
 from hub import Hub
+import hub_view as view
+import hub_wall_view as film
+from gi.repository import GdkPixbuf
 
 gallery = Path(os.environ['XDG_DATA_HOME'])/'debian-desktop/wallpapers'
 gallery.mkdir(parents=True, exist_ok=True)
@@ -41,7 +45,7 @@ for name, night in [('Aurora', True), ('Evening', False)]:
     surface.write_to_png(str(gallery/(name + '.png')))
 
 boxes = {'right': (3255, 513, 1170, 1134), 'left': (635, 225, 650, 630),
-         'walls': (3255, 950, 1170, 1134)}
+         'walls': (2814, 1656, 2052, 450), 'walls-left': (390, 804, 1140, 250)}
 
 
 def shown(cls='LumenHub'):
@@ -55,7 +59,8 @@ def shown(cls='LumenHub'):
 def page(name, side='right'):
     def ready():
         window = shown()
-        expected = boxes['walls' if name == 'walls' else side]
+        key = ('walls' if side == 'right' else 'walls-left') if name == 'walls' else side
+        expected = boxes[key]
         return window and window[1] == 'LumenHub ' + name and window[3:] == expected
     until(ready, 6)
     wait(.38)
@@ -75,12 +80,24 @@ def capture(name):
 
 def tap(x, y, button=1, side='right'):
     left, top, width, _ = boxes[side]
-    click(left + round(x*width/520), top + round(y*width/520), button)
+    scale = width / (film.WIDTH if side.startswith('walls') else view.WIDTH)
+    click(left + round(x*scale), top + round(y*scale), button)
 
 
 def back():
     combo('Escape')
     page('home')
+
+
+def wallpaper(index, side='right'):
+    area = (1920, 60, 3840, 2100) if side == 'right' else (0, 40, 1920, 1040)
+    def ready():
+        window = shown('LumenWallPreview')
+        return window and window[1] == f'LumenWallPreview {index}' and window[3:] == area
+    until(ready, 6)
+    # The visible bar and preview must be adjacent on the same output.
+    bar = next(w for w in windows('Polybar') if w[1] == 'polybar-main_'+side)
+    assert bar[3:6] == (area[0], 0, area[2]) and bar[4]+bar[6] == area[1], bar
 
 
 def closed():
@@ -99,7 +116,7 @@ def dunst(*args):
 def smooth_scroll():
     # A trackpad gesture supplies fractions, not one full notch per event.
     changes = []
-    control = SimpleNamespace(target=lambda _: 'audio', wheel=(None, 0, 0),
+    control = SimpleNamespace(page='home', target=lambda _: 'audio', wheel=(None, 0, 0),
                               controls=SimpleNamespace(adjust_audio=changes.append))
     def scroll(dx, dy):
         Hub.scroll(control, None, SimpleNamespace(direction=Gdk.ScrollDirection.SMOOTH,
@@ -110,9 +127,143 @@ def smooth_scroll():
     assert not changes
     scroll(0, -.125)
     assert changes == [5]
+    control.page = 'walls'
+    control.walls = SimpleNamespace(move=changes.append)
+    for i in range(8):
+        control.target = lambda _: f'pic{i}'
+        scroll(.125, 0)
+    assert changes == [5, 1], changes
 
 
+def check_gallery():
+    # Drive the actual renderer on a small private X11 surface. A slow Xvfb
+    # compositor must not cause a flaky wall-clock frame sampling test.
+    preview = film.WallPreview()
+    area = view.Box(40, 60, 256, 144)
+    def paint():
+        image = cairo.ImageSurface(cairo.FORMAT_ARGB32, area.w, area.h)
+        preview.paint(None, cairo.Context(image))
+        return bytes(image.get_data())
+
+    def show(color, direction, index):
+        image = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 36)
+        image.fill(color)
+        preview.show_image(image, area, direction, index)
+
+    with patch('time.monotonic', return_value=10.) as now:
+        show(0xff0000ff, 1, 0)
+        red = paint()
+        show(0x0000ffff, 1, 1)
+        assert preview.tick and paint() == red
+        now.return_value += film.SLIDE_TIME/2
+        half = paint()
+        assert half[:400] == red[:400] and half[624:640] != red[624:640]
+        show(0x00ff00ff, -1, 2)
+        assert paint() == half, 'reversal jumped to the former target'
+        now.return_value += film.SLIDE_TIME/2
+        assert paint()[:400] != half[:400]
+        preview.reset()
+        assert not preview.tick and preview.incoming is preview.outgoing is preview.image is None
+        show(0x00ff00ff, 1, 3)
+        show(0xff0000ff, 1, 4)
+        preview.remove_tick_callback(preview.tick)
+        now.return_value += film.SLIDE_TIME + .01
+        assert not preview.frame() and not preview.tick and preview.outgoing is None
+        assert paint() == red
+        if preview.get_screen().is_composited():
+            called = []
+            preview.confirm(lambda: called.append(True))
+            preview.remove_tick_callback(preview.tick)
+            now.return_value += film.FADE_TIME/2
+            assert preview.frame() and not called
+            assert 100 < paint()[3] < 155
+            now.return_value += film.FADE_TIME
+            assert not preview.frame() and preview.tick is None and called == [True]
+    preview.reset()
+    preview.destroy()
+    walls = SimpleNamespace(items=list(range(15)), index=13, offset=lambda: 0)
+    for i, x, y, scale, emphasis in film.slots(walls, 0):
+        assert film.hit(walls, film.STRIP.x+x, film.STRIP.y+y) == f'pic{i}'
+        # Top left of the unskewed box lies outside the visible mask.
+        assert film.hit(walls, film.STRIP.x+x-61*scale, film.STRIP.y+y-38*scale) == 'panel'
+    print('PASS: parallax midpoint, reversal, idle release and slanted hit masks')
+
+
+def check_redraw(scale):
+    # Compare actual invalidations with a full paint at a fixed animation time.
+    panel = Hub(SimpleNamespace(lib=SimpleNamespace(panel_shortcut=lambda _: True)))
+    panel.page, panel.cards, panel.opening = 'home', view.HOME, False
+    panel.screen_label, panel.hover, panel.scale = 'Test', 'audio', scale
+    panel.shaped = view.FRAME, True, scale
+    w, h = round(view.WIDTH*scale), round(view.HEIGHT*scale)
+    panel.box = view.Box(0, 0, w, h)
+    image = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    direct = cairo.Context(image)
+    direct.scale(scale, scale)
+    view.glass(direct, view.FRAME, 1)
+    assert image.get_data() == view.pane(scale).get_data()
+    regions = []
+    panel.queue_draw_area = lambda *rect: regions.append(rect)
+    panel.queue_draw = lambda: regions.append((0, 0, w, h))
+
+    def compare(*updated):
+        assert regions and sum(a*b for _, _, a, b in regions) < w*h//2, regions
+        before = panel.layers.copy()
+        cr = cairo.Context(image)
+        for box in regions:
+            cr.rectangle(*box)
+        cr.clip()
+        panel.paint(None, cr)
+        assert {k for k in panel.layers if panel.layers[k] is not before[k]} == set(updated)
+        reference = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        panel.dirty.update(panel.cards.keys() - {'clock'})
+        panel.paint(None, cairo.Context(reference))
+        assert image.get_data() == reference.get_data(), (scale, updated)
+        regions.clear()
+
+    with patch('time.monotonic', return_value=10.) as now:
+        panel.controls.values.update(audio=65, brightness=85, wifi=True, bluetooth=False)
+        panel.controls_changed()
+        now.return_value = 11.
+        assert not panel.frame()
+        panel.paint(None, cairo.Context(image))
+        regions.clear()
+        panel.controls.values['audio'] = 70
+        panel.controls_changed()
+        now.return_value = 11.08
+        assert panel.frame()
+        compare('audio')
+        before = panel.level('audio')
+        assert 65 < before < 70
+        panel.controls.values['audio'] = 40
+        panel.controls_changed()
+        assert panel.level('audio') == before
+        now.return_value = 11.25
+        assert not panel.frame()
+        assert panel.level('audio') == 40
+        compare('audio')
+        panel.controls.values['brightness'] = 75
+        panel.controls_changed()
+        now.return_value = 11.5
+        assert not panel.frame()
+        compare('brightness')
+        panel.controls.values['muted'] = True
+        panel.controls_changed()
+        compare('audio')
+        panel.motion(None, SimpleNamespace(x=326*scale, y=96*scale))
+        compare('actions')
+        panel.motion(None, SimpleNamespace(x=426*scale, y=96*scale))
+        compare('actions')
+        panel.motion(None, SimpleNamespace(x=145*scale, y=162*scale))
+        assert (0, 0, w, h) in regions, 'changing the X11 shape needs a full paint'
+    panel.close()
+
+
+for scale in (1.25, 2.25):
+    check_redraw(scale)
+print('PASS: both scales match full paints, including the last meter frame and hover hints')
 smooth_scroll()
+check_gallery()
 move(1954, 25)
 button(3, 1)
 wait(.16)
@@ -210,9 +361,14 @@ for x, y, name in [(145, 162, 'clock'), (205, 427, 'notes'), (95, 427, 'search')
 
 tap(315, 427)
 page('walls')
-combo('Right')
-until(lambda: shown('LumenWallPreview'), 6)
+wallpaper(3)
+tap(*film.CARDS['next'].center, side='walls')
+wallpaper(1)
 capture('walls')
+tap(*film.STRIP.center, side='walls')
+wallpaper(2)
+combo('Left')
+combo('Right')
 back()
 until(lambda: not shown('LumenWallPreview'))
 assert not value('hub-applied.log')
@@ -228,6 +384,14 @@ closed()
 move(190, 450)
 combo('Super_L', 'space')
 page('home', 'left')
+combo('Super_L', 'y')
+page('walls', 'left')
+wallpaper(3, 'left')
+tap(*film.STRIP.center, button=5, side='walls-left')
+wallpaper(1, 'left')
+combo('Escape')
+page('home', 'left')
+assert not shown('LumenWallPreview') and not value('hub-applied.log')
 combo('Escape')
 closed()
 print('PASS: switch screens and reopen on pointer, independent 1.25x/2.25x controls', flush=True)
@@ -249,10 +413,31 @@ for key, name in [('r', 'search'), ('n', 'notes'), ('w', 'wifi'), ('b', 'bluetoo
     back()
     combo('Escape')
     closed()
+# Returning to Home changes the popup's position while mapped. On a second
+# direct open GTK used to resize it but keep Home's top-left (3255, 513).
+for _ in range(2):
+    combo('Super_L', 'y')
+    page('walls')
+    wallpaper(3)
+    back()
+    combo('Escape')
+    closed()
+combo('Super_L', 'space')
+page('home')
+move(590, 460)
+combo('Super_L', 'y')
+page('walls', 'left')
+wallpaper(3, 'left')
+combo('Super_L', 'y')
+closed()
+move(3170, 360)
+assert not value('hub-applied.log')
+assert Hub.hint(SimpleNamespace(page='walls', toast='')) == ''
+print('PASS: repeated Win+Y and cross-screen shortcut, no tip, Polybar remains visible')
 combo('Super_L', 'y')
 page('walls')
 combo('Left')
-until(lambda: (shown('LumenWallPreview') or ['', ''])[1] == 'LumenWallPreview 2', 6)
+wallpaper(2)
 assert not value('hub-applied.log')
 combo('Return')
 # In this HOME both gallery files sort before the packaged default.

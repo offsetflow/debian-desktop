@@ -13,14 +13,19 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
-import cairo
-import gi
-
-gi.require_version("Gtk", "3.0")
-gi.require_version("Gdk", "3.0")
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+try:
+    import cairo
+    import gi
+    gi.require_foreign("cairo")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+except (ImportError, ValueError):
+    if __name__ != "__main__":
+        raise
+    sys.exit("notification-center: install python3-gi, python3-gi-cairo and gir1.2-gtk-3.0")
 
 
 WINDOW_WIDTH = 470
@@ -441,8 +446,16 @@ class NotificationCenter(Gtk.Window):
         return GLib.SOURCE_CONTINUE
 
     def on_draw(self, _widget, cr):
-        self.last_drawn = self.display_state()
+        # A hover paint must not acknowledge a newly elapsed minute on other
+        # cards. History polling will still refresh every stale timestamp.
+        if cr.clip_extents() == (0, 0, PIXEL_WIDTH, PIXEL_HEIGHT):
+            self.last_drawn = self.display_state()
         cr.scale(SCALE, SCALE)
+        try:
+            clips = cr.copy_clip_rectangle_list()
+        except cairo.Error:
+            # An arbitrary expose may have a non-rectangular clip.
+            clips = [(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT)]
         cr.set_operator(cairo.OPERATOR_SOURCE)
         cr.set_source_rgba(0, 0, 0, 0)
         cr.paint()
@@ -485,7 +498,10 @@ class NotificationCenter(Gtk.Window):
         for visible_index, notification in enumerate(visible):
             absolute_index = self.offset + visible_index
             y = CARD_TOP + visible_index * (CARD_HEIGHT + CARD_GAP)
-            self.draw_notification_card(cr, notification, absolute_index, y)
+            self.card_regions.append((CARD_LEFT, y, CARD_WIDTH, CARD_HEIGHT, absolute_index))
+            if any(top < y + CARD_HEIGHT + 1 and top + height > y - 1
+                   for _, top, _, height in clips):
+                self.draw_notification_card(cr, notification, absolute_index, y)
 
         if not self.notifications:
             self.draw_empty_state(cr)
@@ -579,8 +595,6 @@ class NotificationCenter(Gtk.Window):
         body = notification.body or "无更多内容"
         draw_text(cr, body, text_x, y + 65, 14, TEXT, max_width=text_width, lines=2)
 
-        self.card_regions.append((CARD_LEFT, y, CARD_WIDTH, CARD_HEIGHT, index))
-
     def draw_empty_state(self, cr):
         center_y = 307
         cr.new_path()
@@ -614,6 +628,20 @@ class NotificationCenter(Gtk.Window):
         region_x, region_y, width, height = region[:4]
         return region_x <= x <= region_x + width and region_y <= y <= region_y + height
 
+    def set_hover(self, card, clear):
+        changed = []
+        if card != self.hovered_card:
+            changed.extend(region for region in self.card_regions
+                           if region[4] in (self.hovered_card, card))
+            self.hovered_card = card
+        if clear != self.clear_hovered:
+            changed.append(self.clear_region)
+            self.clear_hovered = clear
+        for region in changed:
+            # Include the border, antialiasing and fractional device pixels.
+            x, y, width, height = (int(v * SCALE) for v in region[:4])
+            self.area.queue_draw_area(x - 2, y - 2, width + 5, height + 5)
+
     def on_motion(self, _widget, event):
         clear_hovered = self.point_in_region((event.x / SCALE), (event.y / SCALE), self.clear_region)
         hovered_card = None
@@ -621,16 +649,11 @@ class NotificationCenter(Gtk.Window):
             if self.point_in_region((event.x / SCALE), (event.y / SCALE), region):
                 hovered_card = region[4]
                 break
-        if clear_hovered != self.clear_hovered or hovered_card != self.hovered_card:
-            self.clear_hovered = clear_hovered
-            self.hovered_card = hovered_card
-            self.area.queue_draw()
+        self.set_hover(hovered_card, clear_hovered)
         return True
 
     def on_leave(self, _widget, _event):
-        self.clear_hovered = False
-        self.hovered_card = None
-        self.area.queue_draw()
+        self.set_hover(None, False)
         return True
 
     def on_button_press(self, _widget, event):

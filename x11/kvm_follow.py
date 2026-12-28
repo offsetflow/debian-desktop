@@ -129,6 +129,7 @@ def locker_pid(owner):
 def rings(owner, left, top, width, height, scale):
     """Use the same passive surface as manual crossings, even without Polybar."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'polybar/widgets'))
+    import accent
     from glass import Gtk, pointer
     from layout import Box
     from pointer_rings import Rings, supported
@@ -138,6 +139,7 @@ def rings(owner, left, top, width, height, scale):
         return
     x, y = pointer()
     if area.contains(x, y):
+        accent.restore()
         popup = Rings(area, scale, x, y)
         popup.connect('destroy', lambda *_: Gtk.main_quit())
         Gtk.main()

@@ -35,9 +35,11 @@ ring=$((unit * 3 / 1080))
 [ "$ring" -ge 2 ] || ring=2
 export LC_ALL=zh_CN.UTF-8
 export DWM_LOCK_MOTION=1
+# The pinned lock uses a wall-clock periodic timer with offset zero. Align
+# the minute-only clock to each minute boundary. Input and motion redraw separately.
 exec "$locker" "$@" \
     --nofork --ignore-empty-password --force-clock --indicator \
-    --show-failed-attempts --refresh-rate=1 \
+    --show-failed-attempts --refresh-rate=60 \
     --time-str="%H:%M" --date-str="%Y年%m月%d日   %A" \
     --time-pos="x+w/2:y+h*0.365" --date-pos="x+w/2:y+h*0.435" \
     --time-font="Comfortaa:style=Bold" --date-font="Noto Sans CJK SC:style=Regular" \

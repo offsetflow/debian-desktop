@@ -176,6 +176,8 @@ struct backend_blit_args {
 	/// dwm window styling; zero-initialized blits keep the original rim and alpha.
 	bool style_frame, lightweight, overview_glow;
 	float focus, glass_fade, focus_glow;
+	/// Packed 0xRRGGBB, zero for commands that don't use a focus tint.
+	uint32_t accent;
 	/// Whether the source image should be inverted.
 	bool color_inverted;
 	/// Deform what is drawn, in target coordinates. NULL for none. Backends that

@@ -68,9 +68,11 @@ commands_for_window_body(struct layer *layer, struct backend_command *cmd_base,
 	if (opacity < 1) {
 		opacity_saved = layer->opacity * layer->saved_image_blend / (1 - opacity);
 	}
+	bool style_frame = w->dwm.styled && border_width > 0 && layer->options.corner_radius > 0;
 	struct backend_blit_args args_base = {
 	    .border_width = border_width,
-	    .style_frame = w->dwm.styled && border_width > 0 && layer->options.corner_radius > 0,
+	    .style_frame = style_frame,
+	    .accent = style_frame && w->dwm.focus > 0 ? w->dwm.accent : 0,
 	    .focus = w->dwm.focus,
 	    // The installed st uses alpha 217/255. Reduce only the translucent
 	    // background to about 204/255 when inactive. Never change glyph opacity.
@@ -231,6 +233,7 @@ command_for_shadow(struct layer *layer, struct backend_command *cmd,
 	cmd->blit = (struct backend_blit_args){
 	    .focus_glow = glow,
 	    .overview_glow = highlight,
+	    .accent = glow > 0 || highlight ? w->dwm.accent : 0,
 	    .opacity = highlight ? min2(1.0, 2.45 * layer->shadow_opacity) : layer->shadow_opacity,
 	    .max_brightness = 1,
 	    .source_mask = layer->options.corner_radius > 0 ? &cmd->source_mask : NULL,

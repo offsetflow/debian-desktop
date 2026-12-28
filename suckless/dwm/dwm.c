@@ -65,7 +65,7 @@
 
 /* enums */
 enum { CurNormal, CurResize, CurMove, CurLast }; /* cursor */
-enum { SchemeNorm, SchemeSel, SchemeOverview }; /* color schemes */
+enum { SchemeNorm, SchemeSel }; /* color schemes */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
        NetWMWindowTypeDialog, NetWMWindowTypeNormal, NetClientList, NetDesktopNames,
@@ -91,15 +91,10 @@ typedef struct {
 
 typedef struct Monitor Monitor;
 typedef struct Client Client;
-typedef struct Preview Preview;
 typedef struct AppLabel AppLabel;
 struct AppLabel {
 	const char *class;
 	const char *label;
-};
-struct Preview {
-	int x, y, w, h;
-	Window win;
 };
 
 typedef struct {
@@ -121,7 +116,6 @@ struct Client {
 	Client *next;
 	Client *snext;
 	Monitor *mon;
-	Preview preview;
 	unsigned long motion[DWM_WORDS];
 	unsigned long panelinfo[DWM_INFO_WORDS];
 	Window win;
@@ -183,7 +177,6 @@ static void buttonpress(XEvent *e);
 static void checkotherwm(void);
 static void cleanup(void);
 static void cleanupmon(Monitor *mon);
-static void clearoverview(Monitor *m, Client *selected);
 static void clientmessage(XEvent *e);
 static void configure(Client *c);
 static void configurenotify(XEvent *e);
@@ -249,7 +242,6 @@ static void setfullscreen(Client *c, int fullscreen);
 static void setlayout(const Arg *arg);
 static void setmfact(const Arg *arg);
 static void setnumdesktops(void);
-static int setpreviewwins(Monitor *m);
 static void setup(void);
 static void setviewport(void);
 static void seturgent(Client *c, int urg);
@@ -316,8 +308,11 @@ static void (*handler[LASTEvent]) (XEvent *) = {
 	[UnmapNotify] = unmapnotify
 };
 static Atom wmatom[WMLast], netatom[NetLast];
+static XTextProperty publishednames;
+static unsigned int pendingnames;
 static FILE *quitmenu;
-static Atom clientinfoatom, swapatom, floatbarsatom;
+static Atom clientinfoatom, swapatom, floatbarsatom, accentatom;
+static unsigned int wallpaperaccent = DWM_DEFAULT_ACCENT;
 static Cur *cursor[CurLast];
 static Clr **scheme;
 static Display *dpy;
@@ -604,6 +599,7 @@ cleanup(void)
 	for (m = mons; m; m = m->next)
 		while (m->stack)
 			unmanage(m->stack, 0);
+	XFree(publishednames.value);
 	XUngrabKey(dpy, AnyKey, AnyModifier, root);
 	while (mons)
 		cleanupmon(mons);
@@ -613,8 +609,6 @@ cleanup(void)
 		drw_scm_free(drw, scheme[i], 3);
 	free(scheme);
 	XDestroyWindow(dpy, wmcheckwin);
-	if (overview4k)
-		drw_free(overview4k);
 	drw_free(drw);
 	XSync(dpy, False);
 	XSetInputFocus(dpy, PointerRoot, RevertToPointerRoot, CurrentTime);
@@ -752,8 +746,6 @@ configurenotify(XEvent *e)
 		sw = ev->width;
 		sh = ev->height;
 		if (updategeom() || dirty) {
-			/* An external bar may not have mapped yet. Keep enough
-			 * space for the overview title even without a bar. */
 			drw_resize(drw, sw, MAX(32, (int)drw->fonts->h + 12));
 			updatebars();
 			for (m = mons; m; m = m->next) {
@@ -1002,6 +994,47 @@ expose(XEvent *e)
 		drawbar(m);
 }
 
+static void
+focusborder(Client *c)
+{
+	XSetWindowBorder(dpy, c->win, shouldhideborder(c)
+		? scheme[SchemeNorm][ColBorder].pixel
+		: scheme[SchemeSel][ColBorder].pixel);
+}
+
+/* Cache one root-property read per wallpaper change. Reuse the selected
+ * scheme for future focus and floating transitions on either monitor. */
+static void
+updateaccent(void)
+{
+	Atom type;
+	int format;
+	unsigned long n, tail;
+	unsigned char *data = NULL;
+	unsigned int next = DWM_DEFAULT_ACCENT;
+
+	if (XGetWindowProperty(dpy, root, accentatom, 0, 2, False, XA_STRING,
+	                       &type, &format, &n, &tail, &data) == Success &&
+	    type == XA_STRING && format == 8 && n == 7 && !tail && data)
+		next = dwm_parse_accent(data, n);
+	XFree(data);
+	if (next == wallpaperaccent)
+		return;
+
+	unsigned int rgb = dwm_frame_color(next);
+	XRenderColor color = { (rgb >> 16) * 257, ((rgb >> 8) & 255) * 257,
+	                       (rgb & 255) * 257, 0xffff };
+	Clr border;
+	if (!XftColorAllocValue(dpy, DefaultVisual(dpy, screen), DefaultColormap(dpy, screen),
+	                        &color, &border))
+		return;
+	drw_clr_free(drw, &scheme[SchemeSel][ColBorder]);
+	scheme[SchemeSel][ColBorder] = border;
+	wallpaperaccent = next;
+	if (selmon && selmon->sel)
+		focusborder(selmon->sel);
+}
+
 void
 focus(Client *c)
 {
@@ -1017,9 +1050,10 @@ focus(Client *c)
 		detachstack(c);
 		attachstack(c);
 		grabbuttons(c, 1);
-		XSetWindowBorder(dpy, c->win, shouldhideborder(c)
-			? scheme[SchemeNorm][ColBorder].pixel
-			: scheme[SchemeSel][ColBorder].pixel);
+		/* A quiet overview landing must not suppress later focus cues. */
+		if (!overviewtransition && (c->motion[DWM_FLAGS] & DWM_QUIET))
+			motionstate(c);
+		focusborder(c);
 		setfocus(c);
 	} else {
 		XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
@@ -1646,7 +1680,16 @@ propertynotify(XEvent *e)
 
 	if ((ev->window == root) && (ev->atom == XA_WM_NAME))
 		updatestatus();
-	else if (ev->atom == XA_WM_CLASS && (c = wintoclient(ev->window))) {
+	else if (ev->window == root && ev->atom == accentatom)
+		updateaccent();
+	else if (ev->window == root && ev->atom == netatom[NetDesktopNames]) {
+		/* Each write produces one notification. An extra write or deletion
+		 * invalidates the cache for the next refresh, without a write loop. */
+		if (pendingnames && ev->state == PropertyNewValue)
+			pendingnames--;
+		else
+			publishednames.nitems = 0;
+	} else if (ev->atom == XA_WM_CLASS && (c = wintoclient(ev->window))) {
 		c->label[0] = '\0';
 		setdesktopnames();
 	} else if (ev->state == PropertyDelete)
@@ -1840,16 +1883,21 @@ run(void)
 	for (;;) {
 		/* Keep managing windows while the user decides. Never wait for X
 		 * if the menu has already replied, or for a menu when X has work. */
-		if (quitmenu) {
+		if (quitmenu || overviewmon) {
+			int timeout = overviewmon ? overviewtick() : -1;
 			struct pollfd fds[] = {
 				{ ConnectionNumber(dpy), POLLIN, 0 },
-				{ fileno(quitmenu), POLLIN, 0 },
+				{ quitmenu ? fileno(quitmenu) : -1, POLLIN, 0 },
+				{ grid.watch ? xcb_get_file_descriptor(grid.watch) : -1, POLLIN, 0 },
 			};
-			if (poll(fds, LENGTH(fds), XPending(dpy) ? 0 : -1) < 0) {
+			if (poll(fds, LENGTH(fds), XPending(dpy) ? 0 : timeout) < 0) {
 				if (errno == EINTR)
 					continue;
-				perror("dwm: quit prompt");
-				pclose(quitmenu);
+				perror("dwm: poll");
+				if (overviewmon)
+					clearoverview(-1, NULL);
+				if (quitmenu)
+					pclose(quitmenu);
 				quitmenu = NULL;
 				continue;
 			}
@@ -1963,8 +2011,16 @@ setdesktopnames(void)
 	if (Xutf8TextListToTextProperty(dpy, names, desktops,
 	    XUTF8StringStyle, &text) != Success)
 		return;
+	/* Compare the entire UTF-8 list, including separators between tags. */
+	if (publishednames.value && publishednames.nitems == text.nitems &&
+	    !memcmp(publishednames.value, text.value, text.nitems)) {
+		XFree(text.value);
+		return;
+	}
 	XSetTextProperty(dpy, root, &text, netatom[NetDesktopNames]);
-	XFree(text.value);
+	pendingnames++;
+	XFree(publishednames.value);
+	publishednames = text;
 }
 
 int
@@ -2104,6 +2160,7 @@ setup(void)
 	/* init atoms */
 	utf8string = XInternAtom(dpy, "UTF8_STRING", False);
 	motionatom = XInternAtom(dpy, DWM_MOTION_ATOM, False);
+	accentatom = XInternAtom(dpy, DWM_ACCENT_ATOM, False);
 	closingatom = XInternAtom(dpy, "_LUMEN_CLOSING", False);
 	clientinfoatom = XInternAtom(dpy, DWM_CLIENT_INFO, False);
 	swapatom = XInternAtom(dpy, DWM_SWAP, False);
@@ -2150,7 +2207,6 @@ setup(void)
 		PropModeReplace, (unsigned char *) netatom, NetLast);
 	setnumdesktops();
 	setcurrentdesktop();
-	setdesktopnames();
 	setviewport();
 	XDeleteProperty(dpy, root, netatom[NetClientList]);
 	/* select events */
@@ -2160,8 +2216,9 @@ setup(void)
 		|LeaveWindowMask|StructureNotifyMask|PropertyChangeMask;
 	XChangeWindowAttributes(dpy, root, CWEventMask|CWCursor, &wa);
 	XSelectInput(dpy, root, wa.event_mask);
+	updateaccent();
 	grabkeys();
-	focus(NULL);
+	focus(NULL); /* Publish initial desktop names after selecting PropertyChangeMask. */
 	spawnbar();
 }
 void
@@ -2341,10 +2398,10 @@ togglefloating(const Arg *arg)
 	c->isfloating = !c->isfloating || c->isfixed;
 	if (c->isfloating && c->floatrule && !interactive && dwm_hidpi(selmon->mw, selmon->mh)) {
 		placehidpifloat(c);
-		XSetWindowBorder(dpy, c->win, scheme[SchemeSel][ColBorder].pixel);
 	} else if (c->isfloating)
 		resize(c, c->x, c->y, c->w, c->h, 0);
 	arrange(selmon);
+	focusborder(c);
 }
 
 void

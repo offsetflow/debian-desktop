@@ -9,7 +9,6 @@ static const int usealtbar          = 1;        /* 1 means use non-dwm status ba
 static const char *altbarclass      = "Polybar"; /* alternate bar class name */
 static const char *altbarcmd        = "\"${DEBIAN_DESKTOP_ROOT:-$HOME/workspace/personal/debian-desktop}/polybar/launch.sh\""; /* alternate bar launch command */
 static const char *fonts[]          = { "JetBrains Mono:size=11" };
-static const char *overviewfonts[]  = { "JetBrains Mono:pixelsize=22" };
 static const char dmenufont[]       = "JetBrains Mono:size=11";
 static const char col_gray1[]       = "#222222";
 static const char col_gray2[]       = "#444444";
@@ -21,7 +20,6 @@ static const char *colors[][3]      = {
 	/*               fg         bg         border   */
 	[SchemeNorm] = { col_gray3, col_gray1, col_gray2 },
 	[SchemeSel]  = { col_gray4, col_cyan,  col_blue  },
-	[SchemeOverview] = { "#e6efff", "#1c2537", "#82c6ff" },
 };
 
 /* tagging */

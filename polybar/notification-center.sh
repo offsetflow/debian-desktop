@@ -35,9 +35,7 @@ if toggle_running_popup; then
     exit 0
 fi
 
-if "$PYTHON_BIN" -c 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); from gi.repository import PangoCairo' \
-    >/dev/null 2>&1
-then
+if command -v "$PYTHON_BIN" >/dev/null 2>&1; then
     nohup "$PYTHON_BIN" -B "$POPUP" "$PID_FILE" --archive </dev/null >>"$LOG_FILE" 2>&1 &
     exit 0
 fi

@@ -40,7 +40,8 @@ struct gl_blur_context;
 #define UNIFORM_PROJECTION_LOC 19
 #define UNIFORM_TEXSIZE_LOC 21
 #define UNIFORM_DWM_LOC 22
-#define NUMBER_OF_UNIFORMS (UNIFORM_DWM_LOC + 1)
+#define UNIFORM_DWM_ACCENT_LOC 23
+#define NUMBER_OF_UNIFORMS (UNIFORM_DWM_ACCENT_LOC + 1)
 
 struct gl_shader {
 	GLuint prog;

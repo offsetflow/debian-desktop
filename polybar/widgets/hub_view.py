@@ -1,17 +1,19 @@
 """Single translucent pane, with independently animated content layers."""
 import datetime
+from functools import lru_cache
 import math
 
 import cairo
 
-from glass import Gdk, ICE, SOFT, TEXT, Surface, rounded, text
+from glass import Gdk, ICE, SOFT, TEXT, rounded, text
+import hub_wall_view as gallery
 from layout import Box
 from levels import icon as level_icon
 
 WIDTH, HEIGHT = 520, 504
 ROWS, STEP = 6, 56
 INK = (.055, .16, .26, 1)
-ACCENT = (.58, .83, 1, 1)
+ACCENT = ICE
 RAISED = (.83, .91, 1, .12)
 ACTIONS = ('wifi', 'bluetooth', 'quiet', 'awake')
 RADIOS = {'wifi': 'Wi-Fi', 'bluetooth': '蓝牙'}
@@ -21,7 +23,6 @@ ICONS = dict(search='', screen='', audio='', muted='', brightness='�
              next='', check='', terminal='', folder='', code='', globe='',
              settings='', app='', walls='')
 FRAME = Box(16, 36, 488, 432)
-WALL_FRAME = Box(16, 282, 488, 176)
 HINT = Box(42, 473, 436, 30)
 METERS = ('audio', 'brightness')
 TRACK = (48, 318)
@@ -30,7 +31,6 @@ BUTTONS = {key: Box(298+100*(i % 2), 68+95*(i//2), 56, 56) for i, key in enumera
 HOME = dict(clock=Box(46, 64, 202, 202), actions=Box(276, 64, 200, 204),
             audio=Box(44, 280, 432, 46), brightness=Box(44, 328, 432, 46),
             nav=Box(40, 391, 440, 68))
-STRIP = {'pic'+str(i): Box(31+154*i, 356, 150, 86) for i in range(3)}
 POWER = Box(398, 59, 84, 36)
 
 
@@ -40,8 +40,7 @@ def layout(page):
     if page == 'clock':
         return dict(clock=Box(84, 76, 352, 352))
     if page == 'walls':
-        return {**STRIP, 'back': Box(34, 297, 50, 50), 'name': Box(84, 297, 285, 50),
-                'apply': Box(375, 299, 110, 46)}
+        return gallery.CARDS
     return dict(back=Box(31, 52, 50, 50), title=Box(81, 52, 408, 50),
                 results=Box(27, 103, 466, 352))
 
@@ -54,7 +53,7 @@ def inside(box, x, y, r):
 
 
 def hit(cards, x, y, page):
-    if not inside(WALL_FRAME if page == 'walls' else FRAME, x, y, 34):
+    if not inside(gallery.FRAME if page == 'walls' else FRAME, x, y, 34):
         return ''
     for key, box in cards.items():
         if not box.contains(x, y):
@@ -68,33 +67,10 @@ def hit(cards, x, y, page):
         if key == 'results':
             row = int((y-box.y-8)//STEP)
             return f'row{row}' if 0 <= row < ROWS else 'list'
-        if key in ('apply', 'clock') and not inside(box, x, y, box.h/2):
-            return 'panel'
-        if key.startswith('pic') and not inside(box, x, y, 15):
+        if key in ('apply', 'clock', 'previous', 'next') and not inside(box, x, y, box.h/2):
             return 'panel'
         return key
     return 'panel'
-
-
-def cover(cr, image, width, height):
-    ratio = max(width/image.get_width(), height/image.get_height())
-    cr.save()
-    cr.translate((width-image.get_width()*ratio)/2, (height-image.get_height()*ratio)/2)
-    cr.scale(ratio, ratio)
-    Gdk.cairo_set_source_pixbuf(cr, image, 0, 0)
-    cr.get_source().set_extend(cairo.EXTEND_PAD)
-    cr.paint()
-    cr.restore()
-
-
-class WallPreview(Surface):
-    def __init__(self):
-        super().__init__('WallPreview', passive=True)
-        self.image = None
-
-    def render(self, cr, w, h):
-        if self.image:
-            cover(cr, self.image, w, h)
 
 
 def fill(cr, box, radius, color):
@@ -231,7 +207,7 @@ def results(cr, hub, w, h):
         y = 8+STEP*(i+.5)
         active = i+hub.first == hub.cursor
         if active or hub.hover == f'row{i}':
-            fill(cr, Box(9, y-26, w-18, 52), 16, (.3, .66, 1, .24) if active else RAISED)
+            fill(cr, Box(9, y-26, w-18, 52), 16, (*ACCENT[:3], .23) if active else RAISED)
         symbol(cr, row.icon, 37, y, 18)
         text(cr, row.title[:240], 65, y-9 if row.detail else y, 15, TEXT, w-132, True)
         if row.detail:
@@ -297,35 +273,20 @@ def content(cr, hub, key, w, h):
                 fill(cr, b, 18, ACCENT if state else RAISED)
                 text(cr, '已开启' if state else '已关闭' if state is False else '不可用',
                      *b.center, 13, INK if state else SOFT, align='center', bold=True)
-    elif key.startswith('pic'):
-        rounded(cr, 0, 0, w, h, 15)
-        cr.clip()
-        index = int(key[-1])
-        pics = walls.thumbnails()
-        if index >= len(pics):
-            symbol(cr, 'walls', w/2, h/2, 22, SOFT)
-            return
-        pos, image = pics[index]
-        if image:
-            cover(cr, image, w, h)
-        selected = pos == walls.index and (hub.page == 'walls' or not walls.live)
-        if selected:
-            rounded(cr, 1.5, 1.5, w-3, h-3, 14)
-            cr.set_source_rgba(*TEXT)
-            cr.set_line_width(3)
-            cr.stroke()
-            fill(cr, Box(w-32, h-32, 22, 22), 11, TEXT)
-            symbol(cr, 'check', w-21, h-21, 12, INK)
+    elif key in ('previous', 'next'):
+        fill(cr, Box(0, 0, w, h), w/2, (*ACCENT[:3], .32) if hub.hover == key else RAISED)
+        symbol(cr, 'back' if key == 'previous' else 'next', w/2, h/2, 24, TEXT)
     elif key == 'name':
-        text(cr, walls.items[walls.index].stem[:160] if walls.items else '正在加载…',
-             17, 25, 14, TEXT, w-108)
-        text(cr, f'{walls.index+1} / {len(walls.items)}' if walls.items else '',
-             w-17, 25, 12, SOFT, align='right')
+        label = walls.items[walls.index].stem[:160] if walls.items else '正在加载…'
+        text(cr, hub.toast or label, w/2, h/2, 17, TEXT, w-175, align='center', bold=True)
+        if walls.items:
+            text(cr, f'{walls.index+1:02d} / {len(walls.items):02d}', w-2, h/2, 12,
+                 SOFT, align='right', font='JetBrains Mono')
     elif key == 'apply':
-        ready = walls.preview is not None and not walls.applying
+        ready = walls.preview is not None and not walls.applying and not hub.preview.settled
         if ready:
             fill(cr, Box(0, 0, w, h), 25, ACCENT)
-        label = ('应用中…' if walls.applying else '应用  ↵' if ready else
+        label = ('已应用' if hub.preview.settled else '应用中…' if walls.applying else '应用  ↵' if ready else
                  '无法预览' if walls.failed else '加载中…')
         text(cr, label, w/2, h/2, 15,
              INK if ready else SOFT, align='center', bold=True)
@@ -359,6 +320,18 @@ def glass(cr, box, alpha):
     cr.stroke()
 
 
+@lru_cache(maxsize=2)
+def pane(scale, box=FRAME):
+    # Only the translucent tint and rim are static. Lumen still blurs the live
+    # desktop underneath. Rasterizing once also keeps Cairo's gradient rounding
+    # independent of the clip when only a small part of the pane changes.
+    width, height = (gallery.WIDTH, gallery.HEIGHT) if box == gallery.FRAME else (WIDTH, HEIGHT)
+    image = cairo.ImageSurface(cairo.FORMAT_ARGB32, round(width*scale), round(height*scale))
+    image.set_device_scale(scale, scale)
+    glass(cairo.Context(image), box, 1)
+    return image
+
+
 def layer(hub, key):
     box = hub.cards[key]
     # Rasterize the dial at its enlarged size once. Only scale the cached
@@ -374,16 +347,36 @@ def layer(hub, key):
 
 
 def paint(cr, hub, cards, opening):
-    box = WALL_FRAME if hub.page == 'walls' else FRAME
+    box = gallery.FRAME if hub.page == 'walls' else FRAME
     hint = hub.hint()
     signature = box, bool(hint), hub.scale
     if hub.shaped != signature:
         region = shape(box, hint, hub.box, hub.scale)
         hub.get_window().shape_combine_region(region, 0, 0)
         hub.shaped = signature
-    glass(cr, box, opening)
+    if opening == 1:
+        cr.set_source_surface(pane(hub.scale, box))
+        cr.paint()
+    else:
+        glass(cr, box, opening)
     for key, (dst, opacity) in cards.items():
         if opacity < .01:
+            continue
+        if key == 'strip':
+            # During motion reuse each thumbnail instead of reallocating a
+            # panel-wide bitmap for every tick.
+            cr.save()
+            cr.translate(dst.x, dst.y)
+            if opacity < 1:
+                cr.rectangle(0, 0, dst.w, dst.h)
+                cr.clip()
+                cr.push_group()
+            hub.strip.paint(cr, hub.walls)
+            if opacity < 1:
+                cr.pop_group_to_source()
+                cr.paint_with_alpha(opacity)
+            cr.restore()
+            hub.dirty.discard(key)
             continue
         if key in hub.cards and (key not in hub.layers or key in hub.dirty):
             hub.layers[key] = layer(hub, key)
@@ -397,6 +390,7 @@ def paint(cr, hub, cards, opening):
         cr.set_source_surface(image)
         cr.paint_with_alpha(opacity)
         cr.restore()
-    if hint:
-        fill(cr, HINT, 15, (.045, .095, .175, .82))
-        text(cr, hint[:240], *HINT.center, 13, TEXT, HINT.w-28, align='center')
+    hint_box = HINT
+    if hint and cr.clip_extents()[3] >= hint_box.y-1:
+        fill(cr, hint_box, 15, (.045, .095, .175, .82))
+        text(cr, hint[:240], *hint_box.center, 13, TEXT, hint_box.w-28, align='center')

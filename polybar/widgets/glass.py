@@ -8,12 +8,11 @@ gi.require_version('Gdk','3.0')
 gi.require_version('PangoCairo','1.0')
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
+from accent import blue as BLUE, ice as ICE
 from layout import Box, popup_top
 
 TEXT = (0.93,0.97,1,1)
 SOFT = (0.73,0.81,0.9,1)
-ICE = (0.52,0.80,1,1)
-BLUE = (0.04,0.52,1,1)
 
 
 def rounded(cr, x, y, w, h, radius):
@@ -52,7 +51,7 @@ def glass(cr,w,h,rad=15):
     cr.set_source(bg)
     cr.fill_preserve()
     cr.set_line_width(1)
-    cr.set_source_rgba(.58,.79,1,.43)
+    cr.set_source_rgba(*ICE[:3], .43)
     cr.stroke()
 
 
@@ -105,6 +104,11 @@ class Surface(Gtk.Window):
             self.resize(box.w,box.h)
         self.move(box.x,box.y)
         if not self.get_visible():
+            # On a remap GTK may reuse the last mapped position even if a
+            # different page moved the popup while it was visible. Set the
+            # native geometry before mapping, not in a later animation frame.
+            if self.get_realized():
+                self.get_window().move_resize(*box)
             self.realize()
             if self.passive:
                 self.get_window().input_shape_combine_region(cairo.Region(),0,0)

@@ -3,7 +3,8 @@ from pathlib import Path
 import os
 import subprocess
 import sys
-from input import Gdk, root, click, combo, move, mod, out, until, wait, windows, prop
+from input import Gdk, root, click, combo, move, mod, out, until, wait, windows, prop, c, d, lib
+from gi.repository import GdkX11
 assert os.environ['MONITOR'] == 'right' and root.get_width() == 5760
 sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
 from bridge import Panel, bar_id, CLIENTS, NAMES
@@ -97,30 +98,64 @@ a,b=sorted(frames.values())
 print('native 4K tiles',a,b,flush=True)
 mod('a')
 until(lambda:len(windows('DwmOverviewCard'))==2,5)
-# Wait for the presented frame, not just MapNotify. The chosen card zooms
-# by 4%, so measure the original title strip on the unselected card.
-cards=windows('DwmOverviewCard')
-card=next(c for c in cards if prop(c[0],'_DWM_LUMEN_V1').split(' = ')[1].split(', ')[1]=='0')
-assert card[3]>=1920,card
+# One frame surrounds both windows of tag 1. Its stroke and label scale
+# together, even if the other monitor has a different physical DPI.
+def frame_box():
+    frames=windows('DwmOverviewFrame')
+    return frames[0][3:] if frames else None
 
-def title_visible():
-    img=Gdk.pixbuf_get_from_window(root,card[3],card[4],220,64)
-    return sum(v>200 for v in img.get_pixels()[::img.get_n_channels()])>40
+until(lambda:frame_box() and frame_box()[0]>1920 and frame_box()[1]>60,5)
+fx,fy,fw,fh=frame_box()
+assert fx>=1920 and fx+fw<=5760 and 850<fw<1350, frame_box()
 
-until(title_visible,8)
-wait(.35)
-strip=capture('overview-title',card[3],card[4],min(530,card[5]),100)
-data=strip.get_pixels()
-def accent(x,y):
-    i=y*strip.get_rowstride()+x*strip.get_n_channels()
-    return all(abs(v-target)<6 for v,target in zip(data[i:i+3],(140,200,255)))
-assert sum(accent(x,25) for x in range(15))==6
-# Rounded corners clip the upper accent. Its bottom edge is after 2+48px.
-assert accent(5,49) and not accent(5,50)
-print('PASS: 4K overview title text and six-pixel accent')
+# The compositor should see four small islands, not the transparent center.
+class Rect(c.Structure):
+    _fields_ = [('x', c.c_short), ('y', c.c_short), ('w', c.c_ushort), ('h', c.c_ushort)]
+
+shape=c.CDLL('libXext.so.6')
+shape.XShapeGetRectangles.restype=c.POINTER(Rect)
+count, order = c.c_int(), c.c_int()
+frame_id=int(windows('DwmOverviewFrame')[0][0], 0)
+rects=shape.XShapeGetRectangles(d, frame_id, 0, c.byref(count), c.byref(order))
+area=sum(r.w*r.h for r in rects[:count.value])
+assert 0 < area < fw*fh*.15, (area, fw*fh)
+assert {(r.x >= fw//2, r.y >= fh//2) for r in rects[:count.value]} == {
+    (False, False), (False, True), (True, False), (True, True)}
+lib.XFree(rects)
+print('PASS: 4K corner region',area,'of',fw*fh,'pixels')
+for card in windows('DwmOverviewCard'):
+    x,y,w,h=card[3:]
+    assert fx<=x and x+w<=fx+fw and fy<=y and y+h<=fy+fh, card
+
+def accent_count():
+    buf=Gdk.pixbuf_get_from_window(root,fx,fy,105,100)
+    data=buf.get_pixels()
+    stride=buf.get_rowstride()
+    return sum(max(abs(a-b) for a,b in zip(data[i:i+3],(133,204,255)))<10
+               for row in range(0,100*stride,stride)
+               for i in range(row,row+105*buf.get_n_channels(),buf.get_n_channels()))
+try:
+    until(lambda:accent_count()>100,8)
+except AssertionError:
+    capture("overview-corner",fx,fy,120,120)
+    print("corner",frame_box(),accent_count(),flush=True)
+    raise
+# The frame is independent of the backdrop's fade-in. Wait for the label
+# itself, not for a fixed number of software GLX frames.
+def label_visible():
+    strip=Gdk.pixbuf_get_from_window(root,fx+fw//2-192,fy+fh,384,86)
+    return sum(v>180 for v in strip.get_pixels()[2::strip.get_n_channels()])>60
+until(label_visible,8)
+capture('overview-label',fx,fy+fh,fw,86)
+combo('Right')
+until(lambda: frame_box() and frame_box()[0] > fx+fw-30,4)
+combo('period')
+until(lambda: frame_box() and frame_box()[0]<1920 and len(windows('DwmOverviewCard'))==1,5)
+assert frame_box()[2]<fw*.65
 combo('Escape')
 until(lambda:not windows('DwmOverviewCard'))
 wait(.6)
+print('PASS: 4K grouped windows, scaled corner accents, labels and independent overview monitors')
 assert a.x==1928 and a.y==68 and b.x-a.x-a.w==8 and b.x+b.w==5752
 assert 'Border width: 5' in subprocess.check_output(['xwininfo','-id',one],text=True)
 print('PASS: 16/32px st, 5px 4K border and 8px gaps')
@@ -132,6 +167,44 @@ wait(.6)
 capture('launcher',menu[3]-10,menu[4]-10,menu[5]+20,menu[6]+20)
 combo('Escape')
 until(lambda:not windows('dmenu'))
+
+# Use a private list, never launch a selected command. Read the backing window
+# directly so the fading compositor image cannot satisfy an assertion.
+launcher=subprocess.Popen(['dmenu','-i','-m','1','-l','2'], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True)
+launcher.stdin.write('app-1\napp-2\napp-3\napp-4\n')
+launcher.stdin.close()
+until(lambda:shown('dmenu'),5)
+wid,_,_,_,_,width,height=shown('dmenu')
+surface=GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(),int(wid,16))
+
+def selected_row(row):
+    # Exactly one opaque blue accent must survive a partial redraw.
+    strip=Gdk.pixbuf_get_from_window(surface,2,0,1,height)
+    if not strip:
+        return False
+    data=strip.get_pixels()
+    centers=[((2*r+1)*height//6)*strip.get_rowstride() for r in (1,2)]
+    return [i for i,k in enumerate(centers) if data[k:k+3]==bytes.fromhex('0a84ff')]==[row]
+
+until(lambda:selected_row(0))
+combo('a')
+combo('Down')
+until(lambda:selected_row(1))
+original=Gdk.pixbuf_get_from_window(surface,0,0,width,height).get_pixels()
+combo('Up')
+until(lambda:selected_row(0))
+combo('Control_L','n')
+until(lambda:selected_row(1))
+assert Gdk.pixbuf_get_from_window(surface,0,0,width,height).get_pixels()==original
+combo('Down')  # first row on the next page
+until(lambda:selected_row(0))
+combo('Up')
+until(lambda:selected_row(1))
+assert Gdk.pixbuf_get_from_window(surface,0,0,width,height).get_pixels()==original
+combo('Return')
+assert launcher.wait(timeout=3)==0 and launcher.stdout.read()=='app-2\n'
+print('PASS: launcher selection, filtered rows and a full-page repaint match pixel for pixel')
 wait(.6)
 marker=p.underline()
 assert marker,marker

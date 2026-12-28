@@ -9,13 +9,21 @@ import warnings
 from datetime import date, datetime
 from pathlib import Path
 
-import gi
-
-gi.require_version("Gtk", "3.0")
-gi.require_version("Gdk", "3.0")
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo  # noqa: E402
+try:
+    import gi
+    gi.require_foreign("cairo")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
+except (ImportError, ValueError):
+    if __name__ != "__main__":
+        raise
+    try:
+        os.execlp("gsimplecal", "gsimplecal")
+    except OSError:
+        sys.exit("calendar-popup: install python3-gi, python3-gi-cairo and gir1.2-gtk-3.0")
 
 
 WINDOW_WIDTH = 382

@@ -26,10 +26,10 @@ class Drop(Surface):
 
     def render(self,cr,w,h):
         rounded(cr,1,1,w-2,h-2,10)
-        cr.set_source_rgba(.02,.48,1,.22)
+        cr.set_source_rgba(*BLUE[:3], .22)
         cr.fill_preserve()
         cr.set_line_width(2)
-        cr.set_source_rgba(.43,.79,1,.98)
+        cr.set_source_rgba(*ICE[:3], .98)
         cr.stroke()
         if w < 140 or h < 62:
             return
@@ -38,7 +38,7 @@ class Drop(Surface):
         cr.set_source_rgba(.045,.19,.34,.97)
         cr.fill_preserve()
         cr.set_line_width(1)
-        cr.set_source_rgba(.57,.82,1,.9)
+        cr.set_source_rgba(*ICE[:3], .9)
         cr.stroke()
         cr.set_source_rgba(*ICE)
         cr.set_line_width(1.7)

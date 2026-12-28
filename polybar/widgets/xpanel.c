@@ -15,12 +15,14 @@ static uint8_t esc_key;
 static uint32_t registered;
 
 enum { CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME, MUSIC,
-       READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, HUB, NUMBER };
+       READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, HUB, ACTIVE, MOTION,
+       WALLPAPER, ACCENT, NUMBER };
 static const char *const props[NUMBER] = {
     "_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_VIEWPORT",
     "_NET_DESKTOP_NAMES", "WM_CLASS", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME",
     "_DWM_LUMEN_MUSIC", "_DWM_LUMEN_DETAILS", DWM_CLIENT_INFO, DWM_SWAP,
-    DWM_FLOAT_BARS, "_NET_WM_PID", "_DWM_LUMEN_HUB"
+    DWM_FLOAT_BARS, "_NET_WM_PID", "_DWM_LUMEN_HUB",
+    "_NET_ACTIVE_WINDOW", "_DWM_LUMEN_V1", "_XROOTPMAP_ID", "_DWM_LUMEN_ACCENT"
 };
 static xcb_atom_t atoms[NUMBER];
 
@@ -207,6 +209,8 @@ int panel_next(Event *event) {
                        p->atom == atoms[CURRENT] || p->atom == atoms[VIEWPORT]) {
                 kind = p->atom == atoms[CLIENTS] ? 'R' : 'W';
             } else if (p->atom == atoms[FLOAT_BARS]) kind = 'F';
+            else if (p->atom == atoms[ACTIVE]) kind = 'A';
+            else if (p->atom == atoms[WALLPAPER]) kind = 'I';
             else if (p->atom == atoms[WM_CHECK]) kind = 'Q';
         } else if (t == XCB_MAP_NOTIFY || t == XCB_UNMAP_NOTIFY ||
                    t == XCB_DESTROY_NOTIFY || t == XCB_CONFIGURE_NOTIFY) {
@@ -274,8 +278,41 @@ int panel_underline(uint32_t target, int width, int y, int *span) {
     return found;
 }
 
-/* Ask the compositor for a redirected pixmap. XRender scales on the server,
- * and only the small RGB thumbnail is transferred into the caller's buffer. */
+/* Scale on the server. Only a small RGB thumbnail crosses the X connection. */
+static int thumbnail(xcb_pixmap_t in, xcb_render_pictformat_t src_format,
+                     xcb_render_pictformat_t dst_format, int x, int y, int w, int h,
+                     int width, int height, void *pixels, int owned) {
+    uint32_t out = xcb_generate_id(c);
+    xcb_create_pixmap(c, scr->root_depth, out, root, width, height);
+    uint32_t src = xcb_generate_id(c), dst = xcb_generate_id(c);
+    xcb_render_create_picture(c, src, in, src_format, 0, NULL);
+    if (owned) xcb_free_pixmap(c, in);
+    xcb_render_create_picture(c, dst, out, dst_format, 0, NULL);
+    xcb_rectangle_t rect = {0, 0, width, height};
+    xcb_render_color_t matte = {0x1727, 0x2535, 0x3848, 0xffff};
+    xcb_render_fill_rectangles(c, XCB_RENDER_PICT_OP_SRC, dst, matte, 1, &rect);
+    xcb_render_transform_t scale = {
+        (int32_t)(w*65536.0/width), 0, x*65536,
+        0, (int32_t)(h*65536.0/height), y*65536,
+        0, 0, 65536};
+    xcb_render_set_picture_transform(c, src, scale);
+    xcb_render_set_picture_filter(c, src, 8, "bilinear", 0, NULL);
+    xcb_render_composite(c, XCB_RENDER_PICT_OP_OVER, src, XCB_NONE, dst,
+                         0, 0, 0, 0, 0, 0, width, height);
+    xcb_render_free_picture(c, src);
+    xcb_render_free_picture(c, dst);
+    xcb_get_image_reply_t *img = xcb_get_image_reply(c, xcb_get_image(c,
+        XCB_IMAGE_FORMAT_Z_PIXMAP, out, 0, 0, width, height, UINT32_MAX), NULL);
+    xcb_free_pixmap(c, out);
+    xcb_flush(c);
+    if (!img) return 0;
+    int size = width * height * 4;
+    int ok = xcb_get_image_data_length(img) == size;
+    if (ok) memcpy(pixels, xcb_get_image_data(img), size);
+    free(img);
+    return ok;
+}
+
 int panel_image(uint32_t win, int width, int height, void *pixels) {
     if (width <= 0 || height <= 0 || width > 720 || height > 480 || scr->root_depth != 24)
         return 0;
@@ -290,34 +327,44 @@ int panel_image(uint32_t win, int width, int height, void *pixels) {
     int valid = !a->override_redirect && a->map_state == XCB_MAP_STATE_VIEWABLE && src_fmt && dst_fmt;
     free(a);
     if (!valid) return 0;
-    uint32_t in = xcb_generate_id(c), out = xcb_generate_id(c);
+    uint32_t in = xcb_generate_id(c);
     if (failed(xcb_composite_name_window_pixmap_checked(c, win, in))) return 0;
-    xcb_create_pixmap(c, scr->root_depth, out, root, width, height);
-    uint32_t src = xcb_generate_id(c), dst = xcb_generate_id(c);
-    xcb_render_create_picture(c, src, in, src_fmt->format, 0, NULL);
-    xcb_render_create_picture(c, dst, out, dst_fmt->format, 0, NULL);
-    xcb_rectangle_t rect = {0, 0, width, height};
-    xcb_render_color_t matte = {0x1727, 0x2535, 0x3848, 0xffff};
-    xcb_render_fill_rectangles(c, XCB_RENDER_PICT_OP_SRC, dst, matte, 1, &rect);
-    xcb_render_transform_t scale = {
-        (int32_t)((box[2]-2*box[4])*65536.0/width), 0, box[4]*65536,
-        0, (int32_t)((box[3]-2*box[4])*65536.0/height), box[4]*65536,
-        0, 0, 65536};
-    xcb_render_set_picture_transform(c, src, scale);
-    xcb_render_set_picture_filter(c, src, 8, "bilinear", 0, NULL);
-    xcb_render_composite(c, XCB_RENDER_PICT_OP_OVER, src, XCB_NONE, dst,
-                         0, 0, 0, 0, 0, 0, width, height);
-    xcb_render_free_picture(c, src);
-    xcb_render_free_picture(c, dst);
-    xcb_free_pixmap(c, in);
-    xcb_get_image_reply_t *img = xcb_get_image_reply(c, xcb_get_image(c,
-        XCB_IMAGE_FORMAT_Z_PIXMAP, out, 0, 0, width, height, UINT32_MAX), NULL);
-    xcb_free_pixmap(c, out);
+    int border = box[4];
+    return thumbnail(in, src_fmt->format, dst_fmt->format, border, border,
+                     box[2]-2*border, box[3]-2*border, width, height, pixels, 1);
+}
+
+/* Only feh's static backing pixmap, never a screenshot of the root or a client. */
+int panel_wallpaper(int x, int y, int w, int h, int width, int height, void *pixels) {
+    if (scr->root_depth != 24 || x < 0 || y < 0 || x > 32767 || y > 32767 ||
+        w < 1 || h < 1 || w > 32767 || h > 32767 ||
+        width < 1 || height < 1 || width > 128 || height > 128) return 0;
+    xcb_get_property_reply_t *r = xcb_get_property_reply(c, xcb_get_property(
+        c, 0, root, atoms[WALLPAPER], XCB_ATOM_PIXMAP, 0, 1), NULL);
+    xcb_pixmap_t in = XCB_NONE;
+    if (r && r->type == XCB_ATOM_PIXMAP && r->format == 32 && r->value_len == 1 && !r->bytes_after)
+        memcpy(&in, xcb_get_property_value(r), sizeof(in));
+    free(r);
+    if (!in || in == root) return 0;
+    xcb_get_window_attributes_cookie_t attrs = xcb_get_window_attributes(c, in);
+    xcb_get_geometry_cookie_t geo = xcb_get_geometry(c, in);
+    xcb_get_window_attributes_reply_t *a = xcb_get_window_attributes_reply(c, attrs, NULL);
+    xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(c, geo, NULL);
+    int valid = !a && g && g->depth == scr->root_depth && g->root == root &&
+                g->width >= x+w && g->height >= y+h;
+    free(a);
+    free(g);
+    if (!valid) return 0;
+    const xcb_render_query_pict_formats_reply_t *fmt = xcb_render_util_query_formats(c);
+    const xcb_render_pictvisual_t *visual = fmt ? xcb_render_util_find_visual_format(fmt, scr->root_visual) : NULL;
+    return visual && thumbnail(in, visual->format, visual->format, x, y, w, h, width, height, pixels, 0);
+}
+
+void panel_accent(const char *color) {
+    if (color)
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, atoms[ACCENT],
+                            XCB_ATOM_STRING, 8, 7, color);
+    else
+        xcb_delete_property(c, root, atoms[ACCENT]);
     xcb_flush(c);
-    if (!img) return 0;
-    int size = width * height * 4;
-    int ok = xcb_get_image_data_length(img) == size;
-    if (ok) memcpy(pixels, xcb_get_image_data(img), size);
-    free(img);
-    return ok;
 }

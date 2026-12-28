@@ -51,6 +51,8 @@ subprocess.run(['xprop', '-root', '-f', '_DWM_LUMEN_MUSIC', '32c',
 until(lambda: windows('LumenPlayer'))
 wait(.25)
 if mode == 'sleep':
+    combo('Alt_L', 'a')
+    until(lambda: windows('DwmOverviewBackdrop'))
     readfd, writefd = os.pipe()
     child = subprocess.Popen([program], pass_fds=(writefd,),
                              env=dict(os.environ, XSS_SLEEP_LOCK_FD=str(writefd)))
@@ -63,6 +65,7 @@ if mode == 'sleep':
 else:
     combo('Alt_L', 'Shift_L', 'l')
 until(lambda: windows('i3lock'), 8)
+assert not windows('DwmOverviewBackdrop')
 if mode == 'lock':
     check_clock_fade()
 else:

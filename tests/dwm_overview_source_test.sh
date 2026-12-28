@@ -8,8 +8,8 @@ overview="$dir/overview.h"
 grep -Fq '#include "overview.h"' "$dwm"
 grep -q 'XK_a,[[:space:]]*previewallwin' "$dir/config.def.h"
 grep -q -- '-lXrender' "$dir/config.mk"
-grep -Fq 'double ratio = MIN((double)maxw / c->w, (double)maxh / c->h);' "$overview"
-grep -Fq 'thumbnail(xc, &requests[i], c, w, h, title)' "$overview"
+grep -Fq 'double ratio = MIN((double)w / s->width, (double)h / s->height);' "$overview"
+grep -Fq 'thumbnail(&grid.cards[i])' "$overview"
 # 一次提交整屏请求，收齐每个窗口的回复后再判断成功与否。
 batch=$(sed -n '/^requestthumbnails(/,/^}/p' "$overview")
 printf '%s\n' "$batch" | grep -Fq 'xcb_composite_name_window_pixmap_checked('
@@ -33,3 +33,19 @@ if grep -Eq 'X(Get|Put)Pixel|X(Unmap|Map)Window\(dpy, c->win' "$overview"; then
     echo 'overview must not copy pixels on CPU or hide live clients' >&2
     exit 1
 fi
+
+grep -q 'XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY' "$overview"
+grep -q 'xcb_damage_subtract' "$overview"
+grep -q 'xcb_disconnect' "$overview"
+grep -q 'DwmOverviewFrame' "$dir/overview_ui.h"
+# 分钟切换只恢复时钟区域，不能重采样壁纸或清空整张背景。
+clock=$(sed -n '/^refreshclock(/,/^}/p' "$dir/overview_ui.h")
+printf '%s\n' "$clock" | grep -Fq 'cairo_clip('
+printf '%s\n' "$clock" | grep -Fq 'XClearArea('
+if printf '%s\n' "$clock" | grep -Eq 'paintdeck\(|miniwall\(|XClearWindow\('; then
+    echo 'clock tick must only invalidate the clock region' >&2
+    exit 1
+fi
+grep -Fq 'refreshclock(overviewmon, wall)' "$overview"
+grep -q 'WMDelete' "$overview"
+! grep -q 'XKillClient(' "$overview"

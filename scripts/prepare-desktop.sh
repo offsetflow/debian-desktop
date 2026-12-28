@@ -136,7 +136,7 @@ suckless_headers=(
     # GTK3 Portal 和应用分屏缩放模块的编译头文件，包含音量面板所需的 GLib、GIO。
     libgtk-3-dev
     libxrender-dev
-    # xwinwrap 编译需要的 X Shape 扩展头文件。
+    # dwm 总览四角高亮与 xwinwrap 使用 X Shape 扩展。
     libxext-dev
     # HDMI 校色只通过 RandR Gamma 写入，NV-CONTROL 读取实际色彩格式。
     libxrandr-dev
@@ -206,7 +206,9 @@ case "${1:-}" in
                 "${build_tools[@]}" "${fonts[@]}" "${suckless_headers[@]}"
                 "${fcitx_headers[@]}" "${picom_headers[@]}" "${i3lock_color_headers[@]}"
                 libgl1-mesa-dri libglx-mesa0 polybar dunst pamixer libpulse-mainloop-glib0 fcitx5-modules
-                xdg-desktop-portal-gtk adwaita-icon-theme
+                xdg-desktop-portal-gtk adwaita-icon-theme feh
+                # 检查拖动换区时无关窗口缩略图是否收到重绘事件。
+                libxdamage1
                 # dunstctl rules 通过 busctl 检查通知配置。
                 systemd libnotify-bin
             )

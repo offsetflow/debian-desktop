@@ -20,6 +20,7 @@
 #include "utils/misc.h"
 
 #include "gl_common.h"
+#include "wobble.h"
 
 void gl_prepare(backend_t *base, const region_t *reg attr_unused) {
 	auto gd = (struct gl_data *)base;
@@ -386,6 +387,7 @@ static const struct gl_vertex_attribs_definition gl_blit_vertex_attribs_shaded =
  *
  * @param target_fbo   the FBO to render into
  * @param nrects       number of rectangles to render
+ * @param nvertices    number of distinct vertices in the buffer
  * @param coord        GL vertices
  * @param indices      GL indices
  * @param vert_attribs vertex attributes layout in `coord`
@@ -394,8 +396,9 @@ static const struct gl_vertex_attribs_definition gl_blit_vertex_attribs_shaded =
  * @param uniforms     uniforms for `shader`
  */
 static void
-gl_blit_inner(struct gl_data *gd, GLuint target_fbo, int nrects, GLfloat *coord,
-              GLuint *indices, const struct gl_vertex_attribs_definition *vert_attribs,
+gl_blit_inner(struct gl_data *gd, GLuint target_fbo, int nrects, int nvertices,
+              GLfloat *coord, GLuint *indices,
+              const struct gl_vertex_attribs_definition *vert_attribs,
               const struct gl_shader *shader, int nuniforms,
               struct gl_uniform_value *uniforms) {
 	// FIXME(yshui) breaks when `mask` and `img` doesn't have the same y_inverted
@@ -445,7 +448,7 @@ gl_blit_inner(struct gl_data *gd, GLuint target_fbo, int nrects, GLfloat *coord,
 
 	glBindBuffer(GL_ARRAY_BUFFER, gd->buffer_objects[0]);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gd->buffer_objects[1]);
-	glBufferData(GL_ARRAY_BUFFER, vert_attribs->stride * nrects * 4, coord, GL_STREAM_DRAW);
+	glBufferData(GL_ARRAY_BUFFER, vert_attribs->stride * nvertices, coord, GL_STREAM_DRAW);
 	glBufferData(GL_ELEMENT_ARRAY_BUFFER, (long)sizeof(*indices) * nrects * 6,
 	             indices, GL_STREAM_DRAW);
 	for (ptrdiff_t i = 0; i < vert_attribs->count; i++) {
@@ -466,7 +469,7 @@ gl_blit_inner(struct gl_data *gd, GLuint target_fbo, int nrects, GLfloat *coord,
 	glVertexAttrib1f(vert_in_shade_loc, 1.0F);
 
 	// Invalidate buffer data
-	glBufferData(GL_ARRAY_BUFFER, vert_attribs->stride * nrects * 4, NULL, GL_STREAM_DRAW);
+	glBufferData(GL_ARRAY_BUFFER, vert_attribs->stride * nvertices, NULL, GL_STREAM_DRAW);
 	glBufferData(GL_ELEMENT_ARRAY_BUFFER, (long)sizeof(*indices) * nrects * 6, NULL,
 	             GL_STREAM_DRAW);
 
@@ -536,103 +539,6 @@ static inline void gl_y_flip_texture(int nrects, GLfloat *coord, GLint texture_h
 	}
 }
 
-/// Size of the cells deformed windows are cut into, in pixels.
-#define WOBBLE_CELL 24
-
-/// Narrower cells across, for pleats to come out round.
-#define WOBBLE_PLEAT_CELL 8
-
-/// Cut `rects` into cells on a WOBBLE_CELL grid anchored at the wobble's origin, so the
-/// deformation can bend them. Cells of neighbouring rectangles share their corners
-/// on the grid lines. Returns a new array, its length in `ncells`.
-static rect_t *
-gl_wobble_cells(const struct backend_wobble *wobble, int nrects, const rect_t *rects, int *ncells) {
-	int cell_x = WOBBLE_PLEAT_CELL;
-	int n = 0;
-	for (int i = 0; i < nrects; i++) {
-		int cols = (rects[i].x2 - rects[i].x1) / cell_x + 2;
-		int rows = (rects[i].y2 - rects[i].y1) / WOBBLE_CELL + 2;
-		n += cols * rows;
-	}
-	auto cells = ccalloc(n, rect_t);
-	n = 0;
-	for (int i = 0; i < nrects; i++) {
-		auto r = rects[i];
-		for (int y = r.y1; y < r.y2;) {
-			int gy = gl_next_grid_line(y, wobble->origin.y, WOBBLE_CELL);
-			int y2 = min2(gy, r.y2);
-			for (int x = r.x1; x < r.x2;) {
-				int gx = gl_next_grid_line(x, wobble->origin.x, cell_x);
-				int x2 = min2(gx, r.x2);
-				cells[n++] = (rect_t){.x1 = x, .y1 = y, .x2 = x2, .y2 = y2};
-				x = x2;
-			}
-			y = y2;
-		}
-	}
-	*ncells = n;
-	return cells;
-}
-
-/// Catmull-Rom weights for a point `t` (0 to 1) of the way between the 2nd and 3rd
-/// of 4 nodes.
-static inline void catmull_rom_weights(double t, double w[4]) {
-	double t2 = t * t, t3 = t2 * t;
-	w[0] = 0.5 * (-t3 + 2 * t2 - t);
-	w[1] = 0.5 * (3 * t3 - 5 * t2 + 2);
-	w[2] = 0.5 * (-3 * t3 + 4 * t2 + t);
-	w[3] = 0.5 * (t3 - t2);
-}
-
-/// Move the target coordinates of `nrects` quads by the wobble's deformation, and if
-/// `shade` isn't NULL, fill it with the light at each of their vertices.
-static void gl_wobble_coords(const struct backend_wobble *wobble, int nrects,
-                             GLfloat *coord, GLfloat *shade) {
-	double w = max2(wobble->size.width, 1), h = max2(wobble->size.height, 1);
-	int cols = wobble->cols, rows = wobble->rows;
-	for (ptrdiff_t i = 0; i < nrects * 4; i++) {
-		GLfloat *v = &coord[i * 4];        // x, y, then texture coordinates
-		double u = ((double)v[0] - wobble->origin.x) / w;
-		double t = ((double)v[1] - wobble->origin.y) / h;
-		u = u < 0 ? 0 : u > 1 ? 1 : u;
-		t = t < 0 ? 0 : t > 1 ? 1 : t;
-		double gx = u * (cols - 1), gy = t * (rows - 1);
-		int cx = min2((int)gx, cols - 2), cy = min2((int)gy, rows - 2);
-		double wx[4], wy[4];
-		catmull_rom_weights(gx - cx, wx);
-		catmull_rom_weights(gy - cy, wy);
-		double dx = 0, dy = 0, light = 0;
-		for (int r = 0; r < 4; r++) {
-			int row = cy - 1 + r;
-			row = row < 0 ? 0 : row >= rows ? rows - 1 : row;
-			for (int c = 0; c < 4; c++) {
-				int col = cx - 1 + c;
-				col = col < 0 ? 0 : col >= cols ? cols - 1 : col;
-				double weight = wy[r] * wx[c];
-				dx += weight * wobble->offset[row * cols + col].x;
-				dy += weight * wobble->offset[row * cols + col].y;
-				light += weight * wobble->shade[row * cols + col];
-			}
-		}
-		v[0] = (GLfloat)(v[0] + dx);
-		v[1] = (GLfloat)(v[1] + dy);
-		if (shade) {
-			shade[i] = (GLfloat)light;
-		}
-	}
-}
-
-/// Interleave each vertex of `coord` (4 numbers a vertex) with its shade, into a new
-/// array of 5 numbers a vertex.
-static GLfloat *gl_interleave_shade(int nrects, const GLfloat *coord, const GLfloat *shade) {
-	auto out = ccalloc(nrects * 4 * 5, GLfloat);
-	for (ptrdiff_t i = 0; i < nrects * 4; i++) {
-		memcpy(&out[i * 5], &coord[i * 4], sizeof(GLfloat) * 4);
-		out[i * 5 + 4] = shade[i];
-	}
-	return out;
-}
-
 static void gl_blit_uniforms(struct gl_data *gd, const struct backend_blit_args *args,
                              struct gl_shader **shader, struct gl_uniform_value *uniforms) {
 	auto img = (struct gl_texture *)args->source_image;
@@ -687,6 +593,10 @@ static void gl_blit_uniforms(struct gl_data *gd, const struct backend_blit_args 
 	                                    .f4 = {args->style_frame ? args->focus : -1.0f,
 	                                           args->glass_fade,
 	                                           args->overview_glow ? 1.0f : 0.0f, args->focus_glow}},
+	    [UNIFORM_DWM_ACCENT_LOC]     = {.type = GL_FLOAT_VEC4,
+	                                    .f4 = {(float)((args->accent >> 16) & 255) / 255.0f,
+	                                           (float)((args->accent >> 8) & 255) / 255.0f,
+	                                           (float)(args->accent & 255) / 255.0f, 1.0f}},
 	    [UNIFORM_MASK_TEX_LOC]       = {.type = GL_TEXTURE_2D,
 	                                    .tu = {mask_texture, mask_sampler}},
 	    [UNIFORM_MASK_OFFSET_LOC]    = {.type = GL_FLOAT_VEC2, .f2 = {0.0F, 0.0F}},
@@ -734,6 +644,7 @@ bool gl_blit(backend_t *base, ivec2 origin, image_handle target_,
 	}
 	GLfloat *coord;
 	GLuint *indices;
+	int nvertices;
 	const struct gl_vertex_attribs_definition *attribs = &gl_blit_vertex_attribs;
 	if (args->dust) {
 		nrects = gl_dust_build(&gd->dust, args->dust, origin, args->scale, nrects, rects,
@@ -744,36 +655,32 @@ bool gl_blit(backend_t *base, ivec2 origin, image_handle target_,
 		}
 		coord = gd->dust.vertices;
 		indices = gd->dust.indices;
+		nvertices = nrects * 4;
 		attribs = &gl_blit_vertex_attribs_shaded;
-	} else {
-		rect_t *cells = NULL;
-		if (args->wobble) {
-			cells = gl_wobble_cells(args->wobble, nrects, rects, &nrects);
-			rects = cells;
+	} else if (args->wobble) {
+		struct gl_wobble_mesh mesh;
+		if (!gl_wobble_build(&mesh, args->wobble, origin, args->scale, nrects, rects,
+		                     source->y_inverted ? 0 : source->height,
+		                     target->y_inverted ? 0 : target->height, args->wobble_shading)) {
+			return false;
 		}
+		coord = mesh.vertices;
+		indices = mesh.indices;
+		nvertices = mesh.nvertices;
+		nrects = mesh.ncells;
+		if (args->wobble_shading) {
+			attribs = &gl_blit_vertex_attribs_shaded;
+		}
+	} else {
+		nvertices = nrects * 4;
 		coord = ccalloc(nrects * 16, GLfloat);
 		indices = ccalloc(nrects * 6, GLuint);
 		gl_mask_rects_to_coords(origin, nrects, rects, args->scale, coord, indices);
-		free(cells);
-		GLfloat *shade = NULL;
-		if (args->wobble) {
-			if (args->wobble_shading) {
-				shade = ccalloc(nrects * 4, GLfloat);
-			}
-			gl_wobble_coords(args->wobble, nrects, coord, shade);
-		}
 		if (!source->y_inverted) {
 			gl_y_flip_texture(nrects, coord, source->height);
 		}
 		if (!target->y_inverted) {
 			gl_y_flip_target(nrects, coord, target->height);
-		}
-		if (shade) {
-			GLfloat *shaded = gl_interleave_shade(nrects, coord, shade);
-			free(shade);
-			free(coord);
-			coord = shaded;
-			attribs = &gl_blit_vertex_attribs_shaded;
 		}
 	}
 
@@ -783,8 +690,8 @@ bool gl_blit(backend_t *base, ivec2 origin, image_handle target_,
 	auto fbo = gl_bind_image_to_fbo(gd, target_);
 	// X pixmap is in premultiplied alpha, so we might just as well use it too.
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	gl_blit_inner(gd, fbo, nrects, coord, indices, attribs, shader, NUMBER_OF_UNIFORMS,
-	              uniforms);
+	gl_blit_inner(gd, fbo, nrects, nvertices, coord, indices, attribs, shader,
+	              NUMBER_OF_UNIFORMS, uniforms);
 	if (!args->dust) {
 		free(indices);
 		free(coord);
@@ -844,8 +751,8 @@ static bool gl_copy_area_draw(struct gl_data *gd, ivec2 origin,
 	};
 	auto fbo = gl_bind_image_to_fbo(gd, target_handle);
 	glBlendFunc(GL_ONE, GL_ZERO);
-	gl_blit_inner(gd, fbo, nrects, coord, indices, &gl_blit_vertex_attribs, shader,
-	              ARR_SIZE(uniforms), uniforms);
+	gl_blit_inner(gd, fbo, nrects, nrects * 4, coord, indices, &gl_blit_vertex_attribs,
+	              shader, ARR_SIZE(uniforms), uniforms);
 	free(indices);
 	free(coord);
 	return true;
@@ -1291,7 +1198,7 @@ bool gl_apply_alpha(backend_t *base, image_handle target, double alpha, const re
 	    [UNIFORM_COLOR_LOC] = {.type = GL_FLOAT_VEC4, .f4 = {0, 0, 0, 0}},
 	};
 	gl_mask_rects_to_coords_simple(nrects, rect, coord, indices);
-	gl_blit_inner(gd, gd->temp_fbo, nrects, coord, indices, &vertex_attribs,
+	gl_blit_inner(gd, gd->temp_fbo, nrects, nrects * 4, coord, indices, &vertex_attribs,
 	              &gd->fill_shader, ARR_SIZE(uniforms), uniforms);
 	free(indices);
 	free(coord);
