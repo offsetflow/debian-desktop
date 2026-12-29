@@ -4,18 +4,20 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 from input import mod, prop, root, until, windows
 
 home = Path.home()
-assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 1280
+assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
 assert os.environ['LAB_DETAILS'] == 'release' and not (home/'.xinitrc').exists()
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'scripts'))
 import build
 import doctor
 import release
+import reload_check
 
-# Only emulate the laptop connector. All executable files in the stored
+# Emulate the two Xvfb monitor names. All executable files in the stored
 # version stay byte-for-byte identical to the build, including xinitrc.
 commands = home/'.local/bin'
 original = commands/'dwm'
@@ -25,7 +27,8 @@ randr = commands/'xrandr'
 randr.write_text("""#!/bin/sh
 case "$*" in
     '--query --verbose'|'--current --verbose')
-        echo 'eDP-1 connected primary 1280x800+0+0 (0x21) normal' ;;
+        echo 'eDP-1 connected 1920x1080+0+0 (0x21) normal'
+        echo 'right connected primary 3840x2160+1920+0 (0x22) normal' ;;
     *) exit 1 ;;
 esac
 """)
@@ -56,8 +59,27 @@ try:
     assert release.selected() == release.CHECKOUT
     # An SSH shell need not inherit DISPLAY. It should still identify this
     # HOME's live version without changing the next login or touching other X servers.
+    ssh = dict(os.environ)
+    ssh.pop('DISPLAY', None)
+    ssh.pop('XAUTHORITY', None)
+
+    def pinned_status():
+        status = json.loads(subprocess.check_output(
+            [sys.executable, '-B', build.ROOT/'scripts/doctor.py', '--status', '--json'], env=ssh))
+        assert status['version']['version'] == release.CHECKOUT
+        assert status['session']['version'] == version
+        return (all(set(status[key]['versions']) == {version} and status[key]['status'] == 'OK'
+                    for key in ('lumen', 'bars', 'watcher'))
+                and len(status['bars']['versions'][version]) == 2)
+
+    until(pinned_status, 5)
+    print('PASS: status distinguishes active binaries and bar config from the next login')
     report = doctor.Report()
-    report.desktop(list(doctor.processes()), None)
+    # Xvfb has one physical "screen" with two virtual monitors. Give the
+    # diagnostic the same simulated connectors as the login script.
+    with patch.object(doctor, 'environment', return_value=dict(doctor.environment(),
+                                                               PATH=f'{commands}:/usr/bin:/bin')):
+        report.desktop(list(doctor.processes()), None)
     assert version in report['session']['detail'], report
     assert report['dwm']['status'] == report['panels']['status'] == 'OK', report
     assert report['startup']['status'] == 'SKIP' and release.selected() == release.CHECKOUT
@@ -82,6 +104,7 @@ try:
     release.rollback(version)
     assert release.verified(version) == pinned
     print('PASS: login via ~/.xinitrc, rollback, running session pin and reactivation')
+    reload_check.check(version, wm.pid, pid)
 finally:
     if wm.poll() is None:
         wm.terminate()

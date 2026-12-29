@@ -32,4 +32,11 @@ grep -q "c->h == c->mon->wh" "$DWM_C"
 grep -q "fillsworkarea(c)" "$DWM_C"
 grep -q "XSetWindowBorder(dpy, c->win, shouldhideborder(c)" "$DWM_C"
 grep -q "syncborder(c);" "$DWM_C"
-grep -q "resize(c, m->wx, m->wy, m->ww - 2 \* (shouldhideborder(c) ? 0 : c->bw), m->wh - 2 \* (shouldhideborder(c) ? 0 : c->bw), 0);" "$DWM_C"
+
+# Compile the actual layout callbacks with a fake resize sink. Check output
+# coordinates, single-window borders and traversal counts without X11.
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/layouts"; rmdir "$tmp"' EXIT
+cc -std=c99 -pedantic -Wall -Wextra -Werror -I"$(dirname "$DWM_C")" \
+    "$(dirname "$0")/dwm_layout_test.c" -lm -o "$tmp/layouts"
+"$tmp/layouts"

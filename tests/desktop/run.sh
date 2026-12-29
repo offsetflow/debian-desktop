@@ -4,9 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:-details}
 case $mode in
-    hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|hub|chrome) size=5760x2160 ;;
+    release|hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|hub|chrome|benchmark) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
-    release|motion|details|stress|glow|opening|meter|panels|hub_motion|lock|sleep|fallback|grid|cava) size=1280x800 ;;
+    motion|details|stress|glow|opening|meter|panels|hub_motion|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then
@@ -21,7 +21,7 @@ if [[ ${2:-} != isolated ]]; then
 fi
 [[ $DISPLAY =~ ^:[1-9][0-9]+$ && $XAUTHORITY == */xvfb-run.*/Xauthority &&
    $LAB_DISPLAY == 1 && $DBUS_SESSION_BUS_ADDRESS == unix:path=/tmp/dbus-* ]]
-unset WAYLAND_DISPLAY XSS_SLEEP_LOCK_FD PULSE_SERVER PIPEWIRE_REMOTE
+unset WAYLAND_DISPLAY XSS_SLEEP_LOCK_FD PULSE_SERVER PIPEWIRE_REMOTE XDG_SESSION_ID
 export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa LP_NUM_THREADS=5
 # The compositor can still be compiling shaders as this disposable HOME is removed.
 export MESA_SHADER_CACHE_DISABLE=true
@@ -37,6 +37,16 @@ cleanup() {
     trap - EXIT
     if [[ $rc != 0 ]]; then
         tail -n 9 "$tmp"/{init.log,.cache/polybar/*.log,.cache/dunst/dunst.log,.cache/picom/picom.log} 2>/dev/null || :
+        # This trap runs only after the private Xvfb and D-Bus guards above.
+        # Keep a bounded log tail and the isolated failure frame, never HOME.
+        if [[ -n ${LAB_FAILURE_DIR:-} ]] && mkdir -p "$LAB_FAILURE_DIR"; then
+            for f in "$tmp"/{init.log,.cache/polybar/*.log,.cache/dunst/dunst.log,.cache/picom/picom.log}; do
+                [[ -f $f && ! -L $f ]] || continue
+                tail -c 262144 "$f" >"$LAB_FAILURE_DIR/${f##*/}" || :
+            done
+            OUT="$LAB_FAILURE_DIR" PYTHONPATH=tests/desktop timeout 5s /usr/bin/python3 -B \
+                -c 'from input import shot; shot("failure")' || :
+        fi
     fi
     if [[ -n ${LAB_OUTPUT:-} ]]; then
         cp -p "$tmp"/.cache/{polybar/*.log,picom/picom.log,dunst/dunst.log} "$OUT/" 2>/dev/null || :
@@ -58,6 +68,31 @@ for f in "$tmp"/.local/bin/{systemctl,wpctl}; do
     printf '#!/bin/sh\nexit 1\n' >"$f"
     chmod +x "$f"
 done
+export MONITOR=screen
+if [[ $size == 2560x800 || $size == 5760x2160 ]]; then
+    if [[ $size == 5760x2160 ]]; then
+        left=left
+        if [[ $mode == release ]]; then left=eDP-1; fi
+        xrandr --setmonitor "$left" 1920/344x1080/194+0+0 none
+        xrandr --setmonitor right 3840/526x2160/296+1920+0 screen
+        export LOCKSCREEN_MONITORS="1920x1080+0+0 3840x2160+1920+0"
+    else
+        xrandr --setmonitor left 1280/300x800/192+0+0 none
+        xrandr --setmonitor right 1280/300x800/192+1280+0 screen
+        export LOCKSCREEN_MONITORS="1280x800+0+0 1280x800+1280+0"
+    fi
+    [[ $(xrandr --listactivemonitors | head -1) == "Monitors: 2" ]]
+    export MONITOR=right
+    cat >"$tmp/.local/bin/polybar" <<'POLY'
+#!/bin/sh
+if [ "$1" = --list-monitors ];then
+    /usr/bin/polybar --list-monitors | sed '/^right:/s/$/ (primary)/'
+else
+    exec /usr/bin/polybar "$@"
+fi
+POLY
+    chmod +x "$tmp/.local/bin/polybar"
+fi
 if [[ $mode == release ]]; then
     ln -s /usr/bin/true "$tmp/.local/bin/feh"
     /usr/bin/python3 -B tests/desktop/release_login.py
@@ -70,14 +105,16 @@ r="$prefix/share/debian-desktop"
 export FIXTURE_REPO="$r" DEBIAN_DESKTOP_ROOT="$r" DEBIAN_DESKTOP_PREFIX="$prefix"
 /usr/bin/python3 -B scripts/build.py stage "$prefix"
 # Only Xvfb lacks the hardware vblank source. Keep every production animation.
-sed -i -e 's/^vsync = true;/vsync = false;/' -e '1i log-level = "debug";' "$r/picom/picom.conf"
+level=debug
+if [[ $mode == benchmark ]]; then level=verbose; fi
+sed -i -e 's/^vsync = true;/vsync = false;/' -e "1i log-level = \"$level\";" "$r/picom/picom.conf"
 ln -s "$r/dunst" "$tmp/.config/dunst"
 ln -s "$r/x11/xinitrc" "$tmp/.xinitrc"
 for f in "$r/x11/setup-monitors.sh" "$r/wallpapers/set-wallpaper.sh"; do
     printf '#!/bin/sh\nexit 0\n' >"$f"
     chmod +x "$f"
 done
-if [[ $mode == hub || $mode == hub_motion ]]; then
+if [[ $mode == hub || $mode == hub_motion || $mode == benchmark ]]; then
     # No system bus or real sound server. Dunst runs on the private session bus.
     export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" PULSE_SERVER="unix:$tmp/no-pulse"
     ln -s /usr/bin/true "$tmp/.local/bin/feh"
@@ -154,29 +191,6 @@ esac
 LIGHT
 printf '#!/bin/sh\necho "EN"\n' >"$r/polybar/input-method.sh"
 printf 'firefox\nmpv\nnvim\nst\nthunar\n' >"$tmp/.cache/dmenu_run"
-export MONITOR=screen
-if [[ $size == 2560x800 || $size == 5760x2160 ]]; then
-    if [[ $size == 5760x2160 ]]; then
-        xrandr --setmonitor left 1920/344x1080/194+0+0 none
-        xrandr --setmonitor right 3840/526x2160/296+1920+0 screen
-        export LOCKSCREEN_MONITORS="1920x1080+0+0 3840x2160+1920+0"
-    else
-        xrandr --setmonitor left 1280/300x800/192+0+0 none
-        xrandr --setmonitor right 1280/300x800/192+1280+0 screen
-        export LOCKSCREEN_MONITORS="1280x800+0+0 1280x800+1280+0"
-    fi
-    [[ $(xrandr --listactivemonitors | head -1) == "Monitors: 2" ]]
-    export MONITOR=right
-    cat >"$tmp/.local/bin/polybar" <<'POLY'
-#!/bin/sh
-if [ "$1" = --list-monitors ];then
-    /usr/bin/polybar --list-monitors | sed '/^right:/s/$/ (primary)/'
-else
-    exec /usr/bin/polybar "$@"
-fi
-POLY
-    chmod +x "$tmp/.local/bin/polybar"
-fi
 if [[ $mode == meter || $mode == hidpi ]]; then
     sed -i 's/super().show(line or NOTE)/from spectrum import meter; super().show(meter([2,6,12,18,22,26,19,13,16,10,7,12,16,21,17,12,8,11,6,2]))/' "$r/polybar/widgets/details.py"
 fi
@@ -209,10 +223,12 @@ if [[ $MONITOR == right ]];then
 fi
 dunstctl rules |grep -F '[lumen-controls]'
 case $mode in
-    details|dual|stress|grid) python3 tests/desktop/details.py ;;
-    lock|lock-dual|lock-hidpi|sleep|fallback) python3 tests/desktop/lock.py ;;
-    *) python3 "tests/desktop/$mode.py" ;;
+    details|dual|stress|grid) scenario=details ;;
+    lock|lock-dual|lock-hidpi|sleep|fallback) scenario=lock ;;
+    *) scenario=$mode ;;
 esac
+# Leave time to capture the failure before the runner stops the X server.
+LAB_DWM_PID="$wm" timeout --kill-after=3s 150s python3 "tests/desktop/$scenario.py"
 if [[ $mode == quit ]]; then
     # The affirmative case must stop this dwm normally, not via a signal.
     for i in {1..50}; do

@@ -166,13 +166,70 @@ def test(suite, **extra):
                    cwd=build.ROOT, env=env, check=True)
 
 
+def receipt(raw):
+    # The manifest binds HEAD, all source inputs (including tests and their
+    # runner), the toolchain and every output. Subset runs never issue this.
+    return dict(format=1, suites=['unit', 'desktop'], manifest_sha256=sha256(raw).hexdigest())
+
+
+def record(result):
+    with TemporaryDirectory(dir=build.OUT) as tmp:
+        staged = Path(tmp)/'verified.json'
+        staged.write_text(json.dumps(result, sort_keys=True)+'\n')
+        staged.replace(build.OUT/'verified.json')
+
+
+def reusable(start):
+    proof = build.OUT/'verified.json'
+    if (build.OUT.is_symlink() or not proof.is_file() or proof.is_symlink()
+            or build.MANIFEST.is_symlink()):
+        return None
+    try:
+        raw = build.MANIFEST.read_bytes()
+        if json.loads(proof.read_bytes()) != receipt(raw):
+            return None
+        manifest = json.loads(raw)
+        if (manifest['commit'], manifest['source_sha256']) != start:
+            return None
+        build.check_environment(manifest)
+        build.verified_prefix()
+        return raw
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        return None
+
+
+def activate(previous, raw):
+    manifest = json.loads(raw)
+    check_entry()
+    if (build.MANIFEST.read_bytes() != raw or
+            manifest['commit'] != build.git('rev-parse', 'HEAD').decode().strip()):
+        raise ValueError('发布前 Git 提交或构建已被替换')
+    name = publish(build.verified_prefix(), manifest, previous)
+    print(f'已校验并选择 {name}，下次登录生效。当前会话保持不变。')
+
+
 def verify(upgrade=False):
+    previous = None
     if upgrade:
         check_entry()
         previous = selected()
         if previous != CHECKOUT:
             verified(previous)
+    # The build lock is released for Xvfb fixtures, which take private copies.
+    # Serialize receipt writers independently so a failed run cannot inherit a pass.
+    with build.locked('verify.lock'):
+        validate_build(previous)
+
+
+def validate_build(previous):
     start = build.git('rev-parse', 'HEAD').decode().strip(), build.source()
+    with build.locked():
+        tested = reusable(start) if previous else None
+        if tested:
+            print('REUSE verify 复用本机完整验证结果')
+            activate(previous, tested)
+            return
+        record(None)
     test('unit')
     with build.locked():
         build.build()
@@ -185,11 +242,11 @@ def verify(upgrade=False):
     with build.locked():
         if build.MANIFEST.read_bytes() != raw or build.git('rev-parse', 'HEAD').decode().strip() != start[0]:
             raise ValueError('验证期间 Git 提交或构建已被替换')
-        prefix = build.verified_prefix()
-        if upgrade:
-            check_entry()
-            name = publish(prefix, manifest, previous)
-            print(f'已校验并选择 {name}，下次登录生效。当前会话保持不变。')
+        build.check_environment(manifest)
+        build.verified_prefix()
+        record(receipt(raw))
+        if previous:
+            activate(previous, raw)
 
 
 def main(args):

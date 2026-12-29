@@ -5,6 +5,7 @@ include config.mk
 
 SRC = drw.c dwm.c util.c
 OBJ = ${SRC:.c=.o}
+DWM_HEADERS = drw.h util.h panel.h motion.h layouts.h overview.h overview_thumbnails.h overview_ui.h
 
 all: dwm
 
@@ -12,7 +13,9 @@ all: dwm
 	${CC} -c ${CFLAGS} $<
 
 ${OBJ}: config.h config.mk
-dwm.o: motion.h overview.h overview_ui.h panel.h ${LUMEN_INCLUDE}/picom/dwm-motion.h
+drw.o: drw.h util.h
+util.o: util.h
+dwm.o: ${DWM_HEADERS} ${LUMEN_INCLUDE}/picom/dwm-motion.h
 
 config.h:
 	cp config.def.h $@
@@ -26,7 +29,7 @@ clean:
 dist: clean
 	mkdir -p dwm-${VERSION}
 	cp -R LICENSE Makefile README config.def.h config.mk\
-		dwm.1 drw.h util.h motion.h overview.h overview_ui.h panel.h ${SRC} transient.c dwm-${VERSION}
+		dwm.1 ${DWM_HEADERS} ${SRC} transient.c dwm-${VERSION}
 	mkdir -p dwm-${VERSION}/include/picom
 	cp ${LUMEN_INCLUDE}/picom/dwm-motion.h dwm-${VERSION}/include/picom/
 	tar -cf dwm-${VERSION}.tar dwm-${VERSION}

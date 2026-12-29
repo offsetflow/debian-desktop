@@ -11,7 +11,6 @@ import build
 
 sys.path.insert(0, str(build.ROOT/'x11'))
 import monitors
-from scale_policy import output_scale
 
 
 def window_manager(query, root):
@@ -45,6 +44,8 @@ def displays(outputs, rates):
 
 
 def scaling(query, lib, active):
+    from scale_policy import output_scale
+
     native = {}
     for line in query(lib/'desktop-randr', '--outputs').splitlines():
         _, width, height, name = line.split('\t')
@@ -93,7 +94,7 @@ def _running_widget(task, bar, monitor, desktop):
         return False  # The process may disappear during the check.
 
 
-def panels(query, active, bars, desktop=build.ROOT, proc=Path('/proc')):
+def panels(query, active, bars, proc=Path('/proc')):
     by_pid = {p.pid: p for p in bars}
     verified = set()
     widgets = 0
@@ -108,6 +109,8 @@ def panels(query, active, bars, desktop=build.ROOT, proc=Path('/proc')):
         verified.add(bar.pid)
         pid = _pid(props, '_DWM_LUMEN_DETAILS')
         if o.primary or pid:
+            # Check the widget against its own verified bar, even after a reload.
+            desktop = bar.config.parent.parent if bar.config else build.ROOT
             if not pid or not _running_widget(proc/str(pid), bar, o.name, desktop):
                 return 'WARN', f'{o.name} 顶栏组件未运行或归属不匹配，请检查 details.log'
             widgets += 1

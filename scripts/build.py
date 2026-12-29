@@ -11,12 +11,12 @@ import subprocess
 import sys
 import tempfile
 
+import build_cache as cache
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / '.build'
 PREFIX = OUT / 'prefix'
 MANIFEST = OUT / 'manifest.json'
-INSTALLERS = ('symbols-font', 'suckless', 'picom', 'polybar', 'randr',
-              'portal-scale', 'app-scale-modules', 'i3lock-color', 'fcitx5-scale', 'xwinwrap')
 TOOLS = ('dwm', 'st', 'dmenu', 'dmenu_run', 'dmenu_path', 'stest', 'lumen-dwm-compositor',
          'picom', 'i3lock-color', 'xwinwrap')
 MODULES = ('libdetails.so', 'libchromium-scale.so', 'libgtk-window-scale.so',
@@ -45,9 +45,9 @@ def git(*args):
     return subprocess.check_output(['git', *args], cwd=ROOT)
 
 
-def source():
+def inputs():
     files = git('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *INPUTS)
-    digest = sha256()
+    result = {}
     for name in sorted(set(files.split(b'\0')) - {b''}):
         path = ROOT / os.fsdecode(name)
         if path.is_symlink():
@@ -56,7 +56,17 @@ def source():
             data = (b'x:' if path.stat().st_mode & 0o111 else b'f:') + path.read_bytes()
         else:
             data = b'missing'
-        digest.update(name + b'\0' + sha256(data).digest())
+        result[os.fsdecode(name)] = sha256(data).hexdigest()
+    return result
+
+
+def source(files=None):
+    digest = sha256()
+    for name, value in (inputs() if files is None else files).items():
+        digest.update(os.fsencode(name) + b'\0' + bytes.fromhex(value))
+    # A newly tracked session script enters the release even when its bytes
+    # are identical to the untracked file seen on the previous build.
+    digest.update(git('ls-files', '-z', '--', *RUNTIME))
     return digest.hexdigest()
 
 
@@ -135,17 +145,61 @@ def versions(prefix):
 
 
 @contextmanager
-def locked():
+def locked(name='build.lock'):
     if OUT.is_symlink():
         raise ValueError('构建目录不能是软链接')
     OUT.mkdir(exist_ok=True)
-    with (OUT/'build.lock').open('a') as lock:
+    with (OUT/name).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def build():
-    initial = source()
+def previous_outputs():
+    if not MANIFEST.is_file() or MANIFEST.is_symlink():
+        return {}
+    try:
+        prior = json.loads(MANIFEST.read_text())
+        actual = file_records(PREFIX)
+        if not isinstance(prior, dict) or not isinstance(prior.get('units'), dict):
+            return {}
+        # A changed binary disables only the unit that produced it. The other
+        # units must still pass their own input and output checks.
+        valid = {p: v for p, v in actual.items() if prior['artifacts'].get(p) == v}
+        return dict(units=prior['units'], artifacts=valid)
+    except (OSError, KeyError, ValueError, AttributeError, RuntimeError):
+        return {}
+
+
+def native(stage, env, keys, previous):
+    units, expected = {}, {}
+    for name, key in keys.items():
+        restored = cache.restore(previous, name, key, PREFIX, stage)
+        if restored is None:
+            print(f'BUILD {name}', flush=True)
+            # Use a private output tree per installer so new/optional files
+            # are discovered automatically and stale files never carry over.
+            home = stage.parent/name
+            output = home/'.local'
+            output.mkdir(parents=True)
+            script, *args = cache.installer(name)
+            subprocess.run([ROOT/script, *args], cwd=ROOT, env=dict(env, HOME=str(home)), check=True)
+            restored = file_records(output)
+            shutil.copytree(output, stage, symlinks=True, dirs_exist_ok=True)
+        else:
+            print(f'REUSE {name}', flush=True)
+        if expected.keys() & restored.keys():
+            raise ValueError(f'构建产物归属重复 {name}')
+        expected.update(restored)
+        units[name] = {'key': key, 'files': sorted(restored)}
+    check_records(file_records(stage), expected, '暂存的编译产物发生变化')
+    return units
+
+
+def build(*, force=False):
+    files = inputs()
+    initial = source(files)
+    env_id = cache.environment(ROOT)
+    keys = cache.keys(files, env_id)
     commit = git('rev-parse', 'HEAD').decode().strip()
     changes = git('status', '--porcelain', '--untracked-files=all').decode().splitlines()
     with tempfile.TemporaryDirectory(dir=OUT, prefix='stage-') as tmp:
@@ -158,20 +212,21 @@ def build():
                     'DEBIAN_DESKTOP_ROOT', 'DEBIAN_DESKTOP_PREFIX',
                     'I3LOCK_COLOR_VERSION_FILE', 'MAKEFLAGS', 'MFLAGS', 'MAKELEVEL'):
             env.pop(key, None)
-        for component in INSTALLERS:
-            print(f'BUILD {component}', flush=True)
-            subprocess.run([ROOT/'scripts'/f'install-{component}.sh'], cwd=ROOT, env=env, check=True)
         stage = home/'.local'
+        units = native(stage, env, keys, {} if force else previous_outputs())
         install_runtime(stage)
-        metadata = dict(commit=commit, changes=changes, source_sha256=initial,
-                        versions=versions(stage), artifacts=inventory(stage))
-        if initial != source() or commit != git('rev-parse', 'HEAD').decode().strip():
-            raise ValueError('构建期间源码发生变化，请重新运行 make build')
+        abi = cache.digest([files[cache.MOTION], files[cache.PANEL]])
+        metadata = dict(commit=commit, changes=changes, source_sha256=initial, units=units,
+                        environment=env_id, versions=dict(versions(stage), protocol=abi),
+                        artifacts=inventory(stage))
+        if (initial != source() or commit != git('rev-parse', 'HEAD').decode().strip()
+                or keys != cache.keys(files, cache.environment(ROOT))):
+            raise ValueError('构建期间源码或环境发生变化，请重新运行 make build')
         manifest = home/'manifest.json'
         manifest.write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + '\n')
         previous = home/'previous'
         if PREFIX.exists() or PREFIX.is_symlink():
-            if not MANIFEST.is_file() or PREFIX.is_symlink() or not PREFIX.is_dir():
+            if not MANIFEST.is_file() or MANIFEST.is_symlink() or PREFIX.is_symlink() or not PREFIX.is_dir():
                 raise ValueError(f'保留未受管理的目录 {PREFIX}')
             PREFIX.rename(previous)
         try:
@@ -186,8 +241,15 @@ def build():
     print(f'PASS build  {commit[:10]}  source={initial[:12]}  {MANIFEST}', flush=True)
 
 
+def check_environment(manifest):
+    env_id = cache.environment(ROOT)
+    if (manifest.get('environment') != env_id or
+            {k: v['key'] for k, v in manifest['units'].items()} != cache.keys(inputs(), env_id)):
+        raise ValueError('工具链或构建输入有变化，请重新验证')
+
+
 def verified_prefix():
-    if not MANIFEST.is_file():
+    if not MANIFEST.is_file() or MANIFEST.is_symlink():
         raise ValueError('未找到构建清单，请先运行 make build')
     manifest = MANIFEST.read_bytes()
     expected_id = os.getenv('DESKTOP_TEST_BUILD')
@@ -203,14 +265,14 @@ def verified_prefix():
 if __name__ == '__main__':
     try:
         with locked():
-            if sys.argv[1:] == ['build']:
-                build()
+            if sys.argv[1:] in (['build'], ['rebuild']):
+                build(force=sys.argv[1] == 'rebuild')
             elif sys.argv[1:] == ['prefix']:
                 print(verified_prefix())
             elif len(sys.argv) == 3 and sys.argv[1] == 'stage':
                 # Hold the same lock until the fixture has its own private copy.
                 shutil.copytree(verified_prefix(), sys.argv[2], symlinks=True)
             else:
-                sys.exit('usage: build.py build|prefix|stage DEST')
+                sys.exit('usage: build.py build|rebuild|prefix|stage DEST')
     except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as exc:
         sys.exit(f'build: {exc}')

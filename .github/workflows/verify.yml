@@ -2,6 +2,7 @@ name: Desktop verification
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -44,7 +45,14 @@ jobs:
       - name: Build current checkout
         run: runuser -u desktop -- make build
       - name: Exercise the built desktop
+        if: github.event_name == 'pull_request'
         run: runuser -u desktop -- make test-desktop
+      - name: Exercise all desktop scenarios
+        if: github.event_name != 'pull_request'
+        run: runuser -u desktop -- make test-desktop-all
+      - name: Benchmark the verified desktop
+        if: github.event_name != 'pull_request'
+        run: runuser -u desktop -- make benchmark
       - name: Test summary
         if: always()
         run: |
@@ -63,3 +71,20 @@ jobs:
                   print(f"- {row['status']} {row['name']}")
           PY
           done
+          if [ -f .build/reports/benchmark/latest.md ]; then
+            cat .build/reports/benchmark/latest.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Preserve isolated test reports and failure frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-verification-${{ github.run_attempt }}
+          path: |
+            .build/reports/*.json
+            .build/reports/*.log
+            .build/reports/benchmark/latest.json
+            .build/reports/benchmark/latest.md
+            .build/reports/failures/*/*.png
+            .build/reports/failures/*/*.log
+          if-no-files-found: warn
+          retention-days: 7

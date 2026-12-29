@@ -7,6 +7,7 @@ import cairo
 
 from glass import Gdk, ICE, SOFT, TEXT, rounded, text
 import hub_wall_view as gallery
+from hub_motion import METERS
 from layout import Box
 from levels import icon as level_icon
 
@@ -24,7 +25,6 @@ ICONS = dict(search='', screen='', audio='', muted='', brightness='�
              settings='', app='', walls='')
 FRAME = Box(16, 36, 488, 432)
 HINT = Box(42, 473, 436, 30)
-METERS = ('audio', 'brightness')
 TRACK = (48, 318)
 NAV = {'search': '搜索', 'notes': '通知', 'walls': '壁纸', 'screen': ''}
 BUTTONS = {key: Box(298+100*(i % 2), 68+95*(i//2), 56, 56) for i, key in enumerate(ACTIONS)}
@@ -256,7 +256,7 @@ def content(cr, hub, key, w, h):
         if hub.page == 'search':
             fill(cr, Box(0, 0, w, h), 21, RAISED)
             line_icon(cr, 'search', 25, 25, 20, TEXT)
-            label = hub.query + hub.preedit
+            label = hub.keyboard.text
             text(cr, label[-30:] or '搜索应用', 49, 25, 16, TEXT if label else SOFT, w-116)
             if not label:
                 fill(cr, Box(45, 15, 2, 20), 1, ICE)

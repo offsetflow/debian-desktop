@@ -1,10 +1,12 @@
 """Observe real dwm layout changes and Lumen frames on the private XTEST server."""
+import os
 from pathlib import Path
 import re
 import subprocess
 import time
 
-from input import Gdk, active, button, c, click, combo, d, lib, mod, move, prop, root, until, wait, windows
+from input import (Gdk, active, button, c, click, combo, d, lib, mod, move, prop, root,
+                   until, wait, watch_damage, windows)
 
 assert (root.get_width(), root.get_height()) == (1280, 800)
 log = Path.home()/'.cache/picom/picom.log'
@@ -216,34 +218,24 @@ def overview_drag():
             combo('Escape')
         button(1, False)
         until(lambda: not windows('DwmOverviewLift'))
+        return p[0]
     drag(cancel=True)
     assert mask() == 3 and windows('DwmOverviewBackdrop')
     # Red lives on tag 1 only. Keeping its XID is insufficient if every
     # drop replaces its backing pixmap and clears the whole card.
     idle = next(w for w in windows('DwmOverviewCard') if hint(w[0])[-1] == int(red, 0))
-    damage = c.CDLL('libXdamage.so.1')
-    base, error = c.c_int(), c.c_int()
-    assert damage.XDamageQueryExtension(d, c.byref(base), c.byref(error))
-    damage.XDamageCreate.restype = c.c_ulong
-    watch = damage.XDamageCreate(d, int(idle[0], 0), 3)  # NonEmpty
-    event = (c.c_long * 24)()
-    def changed():
-        return lib.XCheckTypedEvent(d, base.value, c.byref(event))
-    until(changed)
-    damage.XDamageSubtract(d, watch, 0, 0)
-    wait()
-    drag()
-    until(lambda: mask() == 5)
-    until(lambda: any(w[3] > 820 and hint(w[0])[-1] == int(green,0)
-                      for w in windows('DwmOverviewCard')))
-    assert len(windows('DwmOverviewCard')) == 4
-    wait(.45)
-    assert idle in windows('DwmOverviewCard') and not changed(), 'unrelated card redrawn'
-    # A real change must still reach the reused card through its subscription.
-    lib.XClearWindow(d, int(red, 0))
-    wait()
-    until(changed)
-    damage.XDamageDestroy(d, watch)
+    with watch_damage([idle]) as changed:
+        moved = drag()
+        until(lambda: mask() == 5)
+        until(lambda: any(w[0] == moved and w[3] > 820 and hint(w[0])[-1] == int(green,0)
+                          for w in windows('DwmOverviewCard')))
+        assert len(windows('DwmOverviewCard')) == 4
+        wait(.45)
+        assert idle in windows('DwmOverviewCard') and not changed(), 'unrelated card redrawn'
+        # A real change must still reach the reused card through its subscription.
+        lib.XClearWindow(d, int(red, 0))
+        wait()
+        until(changed)
     print('PASS: unrelated thumbnail stays untouched on drop and still receives damage')
     click(1040, 225)
     until(lambda: not windows('DwmOverviewBackdrop') and active()==green)
@@ -284,4 +276,35 @@ def overview_drag():
     print('PASS: middle-click requests normal close and refreshes both copies')
 
 
+def overview_resources():
+    task = Path('/proc')/os.environ['LAB_DWM_PID']
+    assert (task/'exe').readlink() == Path.home()/'verified/prefix/bin/dwm'
+
+    def sockets():
+        result = set()
+        for fd in (task/'fd').iterdir():
+            try:
+                target = os.readlink(fd)
+            except FileNotFoundError:
+                continue
+            if target.startswith('socket:'):
+                result.add(target)
+        return result
+
+    def closed():
+        return sockets() == baseline and not any(
+            w[2].startswith('DwmOverview') for w in windows())
+
+    baseline = sockets()
+    assert baseline
+    for _ in range(5):
+        mod('a')
+        until(lambda: len(windows('DwmOverviewCard')) == 2)
+        assert len(sockets() - baseline) == 1, 'expected a single DAMAGE connection'
+        combo('Escape')
+        until(closed)
+    print('PASS: five overview cycles release all overlay windows and the DAMAGE connection')
+
+
 overview_drag()
+overview_resources()

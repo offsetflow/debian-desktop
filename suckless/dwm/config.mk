@@ -19,7 +19,8 @@ FREETYPEINC = /usr/include/freetype2
 #MANPREFIX = ${PREFIX}/man
 
 # includes and libs
-LUMEN_INCLUDE = ../../picom/vendor/lumen/include
+# "make dist" bundles the protocol header so the archive builds by itself.
+LUMEN_INCLUDE = $(if $(wildcard include/picom/dwm-motion.h),include,../../picom/vendor/lumen/include)
 INCS = -I${LUMEN_INCLUDE} -I${X11INC} -I${FREETYPEINC} $(shell pkg-config --cflags cairo-xlib)
 LIBS = -L${X11LIB} -lX11 -lXext -lXrender -lX11-xcb -lxcb-composite -lxcb-damage -lxcb-render -lxcb -lcairo -lm ${XINERAMALIBS} ${FREETYPELIBS}
 

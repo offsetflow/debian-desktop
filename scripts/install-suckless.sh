@@ -6,7 +6,12 @@ prefix="$HOME/.local"
 mkdir -p "$prefix/bin" "$prefix/share/man/man1"
 build=$(mktemp -d "$prefix/.suckless.XXXXXXXX")
 trap 'rm -rf -- "$build"' EXIT
-for name in dwm st dmenu; do
+if (( $# == 0 )); then set -- dwm st dmenu; fi
+for name in "$@"; do
+    case "$name" in
+        dwm|st|dmenu) ;;
+        *) echo 'usage: install-suckless.sh [dwm|st|dmenu ...]' >&2; exit 2 ;;
+    esac
     target="$build/$name"
     cp -R "$repo/suckless/$name" "$target"
     cp "$target/config.def.h" "$target/config.h"
@@ -21,4 +26,4 @@ done
 for path in "$build"/install/share/man/man1/*; do
     mv -fT "$path" "$prefix/share/man/man1/${path##*/}"
 done
-printf '%s\n' '新版 st 和 dmenu 在下次打开时生效，dwm 在下次正常登录时生效。'
+printf '已安装 %s。st 和 dmenu 在下次打开时生效，dwm 在下次正常登录时生效。\n' "$*"

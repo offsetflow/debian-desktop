@@ -89,6 +89,67 @@ class Doctor(unittest.TestCase):
         self.assertEqual(report['dwm']['status'], 'WARN')
         self.assertNotIn('private', str(report))
 
+    def test_status_uses_source_not_just_commit_and_never_calls_x11(self):
+        name = 'a'*12 + '-' + 'b'*16
+        manifest = dict(commit='a'*40, dirty=True, source_sha256='1'*64)
+        with patch.object(release, 'selected', return_value=name), \
+                patch.object(release, 'verified'), patch.object(release, 'metadata', return_value=manifest), \
+                patch.object(doctor.build, 'git', side_effect=[b'a'*40, b'', b'c'*40, b'']), \
+                patch.object(doctor.build, 'source', side_effect=['2'*64, '1'*64]), \
+                patch.object(release, 'reusable', side_effect=[None, b'validated']), \
+                patch.object(doctor, 'processes', return_value=[self.wm]), \
+                patch.object(doctor, 'query') as read, patch.dict(os.environ, DISPLAY=':0'):
+            for same in (False, True):
+                status = Report()
+                status.collect(brief=True)
+                self.assertEqual(status['version']['matches_repo'], same)
+                self.assertEqual(status['verification']['reusable'], same)
+                self.assertIn('下次登录将切换', status['session']['detail'])
+                self.assertNotIn('install', status)
+                self.assertNotIn('gallery', status)
+            read.assert_not_called()
+
+    def test_reloaded_components_are_not_reported_as_missing(self):
+        name = 'a'*12 + '-' + 'b'*16
+        prefix = release.STORE/name/'prefix'
+        lumen = Process(4, 1, 500, 'lumen-dwm-compo', prefix/'bin/lumen-dwm-compositor', ':0.0')
+        watcher = Process(5, 1, 500, 'desktop-randr', prefix/doctor.build.LIB/'desktop-randr', ':0')
+        other = Process(6, 1, 500, 'desktop-randr', watcher.exe, ':1')
+        bars = [Process(i, 1, 500, 'polybar', Path('/usr/bin/polybar'), ':0',
+                        config=prefix/doctor.BAR_CONFIG) for i in (7, 8)]
+        report = Report()
+        with patch.object(release, 'verified', return_value=prefix) as verify:
+            report.desktop([self.wm, lumen, watcher, other, *bars], None, brief=True)
+            verify.assert_called_once_with(name)
+        for key, pids in [('lumen', [4]), ('bars', [7, 8]), ('watcher', [5])]:
+            self.assertEqual(report[key]['versions'], {name: pids})
+            self.assertIn('与 dwm 版本不同', report[key]['detail'])
+        with patch.object(release, 'verified', side_effect=ValueError('sensitive')):
+            report = Report()
+            report.desktop([self.wm, lumen, other, *bars], None, brief=True)
+        self.assertEqual(report['lumen']['unverified_pids'], [4])
+        self.assertIn('未检测到', report['watcher']['detail'])
+        self.assertNotIn('sensitive', str(report))
+        self.assertNotIn(str(self.home), str(report))
+
+    def test_only_watch_mode_and_real_bar_config(self):
+        for pid, name, args in [(4, 'desktop-randr', ['--outputs']),
+                                (5, 'desktop-randr', ['--watch', 'handler']),
+                                (6, 'polybar', ['--config='+str(ROOT/'polybar/config.ini'), 'main'])]:
+            p = self.home/str(pid)
+            p.mkdir()
+            (p/'exe').symlink_to(Path('/usr/bin')/name)
+            (p/'comm').write_text(name)
+            (p/'stat').write_text(f'{pid} ({name}) S 1 '+ '0 '*17+'400')
+            (p/'cmdline').write_bytes(b'\0'.join(map(os.fsencode, [name, *args])) + b'\0')
+            (p/'environ').write_bytes(b'DISPLAY=:0\0OTHER=private\0')
+        procs = {p.pid: p for p in doctor.processes(self.home)}
+        self.assertEqual(set(procs), {5, 6})
+        self.assertEqual(doctor.owner(procs[6].config, doctor.BAR_CONFIG), release.CHECKOUT)
+        self.assertNotIn('private', str(procs))
+        with self.assertRaises(ValueError):
+            doctor.owner(self.home/'unrelated/polybar/config.ini', doctor.BAR_CONFIG)
+
     def test_startup_ignores_reloaded_bars(self):
         procs = [Process(1, 0, 100, 'startx', Path('/bin/sh')),
                  Process(2, 1, 110, 'xinit', Path('/usr/bin/xinit'))]
@@ -120,6 +181,14 @@ class Doctor(unittest.TestCase):
             return x11.panels(read, outputs, bars, proc=self.home)[0]
 
         self.assertEqual(check(), 'OK')
+        # A reloaded primary bar can belong to another verified version.
+        bars[1].config = self.local/'other/polybar/config.ini'
+        self.assertEqual(check(), 'WARN')
+        (widget/'cmdline').write_bytes(files['cmdline'].replace(os.fsencode(ROOT),
+                                                                os.fsencode(self.local/'other')))
+        self.assertEqual(check(), 'OK')
+        bars[1].config = None
+        (widget/'cmdline').write_bytes(files['cmdline'])
         for pid in ('', '0', '-1', '4294967295', '12, 13', '13'):
             with self.subTest(pid=pid):
                 self.assertEqual(check(pid), 'WARN')

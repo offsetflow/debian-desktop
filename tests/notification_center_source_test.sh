@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 popup="$repo_root/polybar/notification-center.py"
+history="$repo_root/polybar/widgets/notification_history.py"
 toggle="$repo_root/polybar/notification-center.sh"
 dunstrc="$repo_root/dunst/dunstrc"
 dunst_launch="$repo_root/dunst/launch.sh"
@@ -31,19 +32,19 @@ grep -Fq 'battery notifications power' "$polybar_launch" \
     || fail "per-monitor Polybar modules should include notifications"
 grep -Fq 'set_wmclass("desktop-notification-center", "DesktopNotificationCenter")' "$popup" \
     || fail "notification center should publish a stable X11 class"
-grep -Fq 'history-clear' "$popup" \
+grep -Fq 'self.history.clear(' "$popup" \
     || fail "notification center should clear Dunst history"
-grep -Fq 'history-rm' "$popup" \
+grep -Fq 'self.history.remove(' "$popup" \
     || fail "notification center should remove one history item"
-grep -Fq 'history-pop' "$popup" \
+grep -Fq 'self.history.redisplay(' "$popup" \
     || fail "notification center should redisplay a history item"
 grep -Fq '"$PID_FILE" --archive' "$toggle" \
     || fail "opening the center should archive displayed notifications"
-grep -Fq 'NotificationCloseLast' "$popup" \
+grep -Fq 'NotificationCloseLast' "$history" \
     || fail "opening the center should archive displayed notifications individually"
-grep -Fq 'NotificationListHistory' "$popup" \
+grep -Fq 'NotificationListHistory' "$history" \
     || fail "notification history should use D-Bus"
-! grep -Fq 'subprocess.run' "$popup" \
+! grep -Fq 'subprocess.run' "$popup" "$history" \
     || fail "do not block GTK while polling notifications"
 
 grep -Eq '^[[:space:]]*width[[:space:]]*=[[:space:]]*320$' "$dunstrc" \
@@ -73,13 +74,13 @@ grep -Fq "class_g = 'Dunst'" "$picom_config" \
 grep -Eq '^[[:space:]]*dunst[[:space:]]*$' "$prepare" \
     || fail "bootstrap should install Dunst"
 
-PYTHONPYCACHEPREFIX="${TMPDIR:-/tmp}/notification-center-test-pycache" \
-    /usr/bin/python3 - "$popup" <<'PY'
+/usr/bin/python3 -B - "$repo_root/polybar/widgets" <<'PY'
 import json
-import runpy
 import sys
 
-module = runpy.run_path(sys.argv[1], run_name="notification_center_test")
+sys.path.insert(0, sys.argv[1])
+from notification_history import parse_dunst_history
+assert 'gi.repository.Gtk' not in sys.modules
 payload = json.dumps({
     "type": "aa{sv}",
     "data": [[
@@ -103,7 +104,7 @@ payload = json.dumps({
         },
     ]],
 })
-items = module["parse_dunst_history"](payload)
+items = parse_dunst_history(payload)
 assert len(items) == 2
 assert items[0].notification_id == 42
 assert items[0].summary == "Newer summary"

@@ -1,5 +1,6 @@
 """XTEST helpers for the private, authenticated test server only."""
 import ctypes as c
+from contextlib import contextmanager
 import os
 import re
 import subprocess
@@ -83,6 +84,48 @@ def tree():
 
 def windows(cls=None):
     return [e for e in tree() if cls is None or e[2]==cls]
+
+
+def shape_rectangles(wid):
+    class Rect(c.Structure):
+        _fields_ = [('x', c.c_short), ('y', c.c_short), ('w', c.c_ushort), ('h', c.c_ushort)]
+    shape = c.CDLL('libXext.so.6')
+    shape.XShapeGetRectangles.restype = c.POINTER(Rect)
+    count, order = c.c_int(), c.c_int()
+    rects = shape.XShapeGetRectangles(d, int(wid, 0), 0, c.byref(count), c.byref(order))
+    try:
+        return [(r.x, r.y, r.w, r.h) for r in rects[:count.value]]
+    finally:
+        lib.XFree(rects)
+
+
+@contextmanager
+def watch_damage(windows):
+    """NonEmpty damage reports one event per changed drawable per interval."""
+    damage = c.CDLL('libXdamage.so.1')
+    base, error = c.c_int(), c.c_int()
+    assert damage.XDamageQueryExtension(d, c.byref(base), c.byref(error))
+    damage.XDamageCreate.restype = c.c_ulong
+    handles = [damage.XDamageCreate(d, int(w[0], 0), 3) for w in windows]
+    event = (c.c_long * 24)()
+
+    def count():
+        # Drain only our Damage events. Geometry and map events stay queued.
+        lib.XSync(d, 0)
+        n = 0
+        while lib.XCheckTypedEvent(d, base.value, c.byref(event)):
+            n += 1
+        return n
+
+    try:
+        assert count() == len(handles), 'missing initial Damage event'
+        for handle in handles:
+            damage.XDamageSubtract(d, handle, 0, 0)
+        lib.XSync(d, 0)
+        yield count
+    finally:
+        for handle in handles:
+            damage.XDamageDestroy(d, handle)
 
 
 def active():

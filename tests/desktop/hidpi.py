@@ -3,7 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 import sys
-from input import Gdk, root, click, combo, move, mod, out, until, wait, windows, prop, c, d, lib
+from input import Gdk, root, click, combo, move, mod, out, until, wait, windows, prop, shape_rectangles
 from gi.repository import GdkX11
 assert os.environ['MONITOR'] == 'right' and root.get_width() == 5760
 sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
@@ -109,19 +109,11 @@ fx,fy,fw,fh=frame_box()
 assert fx>=1920 and fx+fw<=5760 and 850<fw<1350, frame_box()
 
 # The compositor should see four small islands, not the transparent center.
-class Rect(c.Structure):
-    _fields_ = [('x', c.c_short), ('y', c.c_short), ('w', c.c_ushort), ('h', c.c_ushort)]
-
-shape=c.CDLL('libXext.so.6')
-shape.XShapeGetRectangles.restype=c.POINTER(Rect)
-count, order = c.c_int(), c.c_int()
-frame_id=int(windows('DwmOverviewFrame')[0][0], 0)
-rects=shape.XShapeGetRectangles(d, frame_id, 0, c.byref(count), c.byref(order))
-area=sum(r.w*r.h for r in rects[:count.value])
+rects = shape_rectangles(windows('DwmOverviewFrame')[0][0])
+area = sum(w*h for x,y,w,h in rects)
 assert 0 < area < fw*fh*.15, (area, fw*fh)
-assert {(r.x >= fw//2, r.y >= fh//2) for r in rects[:count.value]} == {
+assert {(x >= fw//2, y >= fh//2) for x,y,w,h in rects} == {
     (False, False), (False, True), (True, False), (True, True)}
-lib.XFree(rects)
 print('PASS: 4K corner region',area,'of',fw*fh,'pixels')
 for card in windows('DwmOverviewCard'):
     x,y,w,h=card[3:]

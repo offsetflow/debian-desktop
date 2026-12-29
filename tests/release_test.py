@@ -181,6 +181,45 @@ class Releases(unittest.TestCase):
             env=dict(os.environ, DEBIAN_DESKTOP_PREFIX=str(selected)), text=True)
         self.assertEqual(Path(result.strip()), selected/'bin/dwm')
 
+    def test_upgrade_reuses_only_a_matching_full_verification(self):
+        data = self.fixture('c')
+        file = self.prefix.parent/'manifest.json'
+        file.write_text(json.dumps(data))
+        start = data['commit'], data['source_sha256']
+        with patch.multiple(build, OUT=file.parent, MANIFEST=file, PREFIX=self.prefix,
+                            git=lambda *args: data['commit'].encode(),
+                            source=lambda: data['source_sha256'], build=lambda: None,
+                            verified_prefix=lambda: self.prefix, check_environment=lambda _: None), \
+                patch.object(release, 'test') as tests:
+            release.verify()
+            self.assertEqual([c.args[0] for c in tests.call_args_list], ['unit', 'desktop'])
+            self.assertEqual(release.selected(), release.CHECKOUT)
+            self.assertEqual(release.reusable(start), file.read_bytes())
+            tests.reset_mock()
+            release.verify(upgrade=True)
+            tests.assert_not_called()
+            selected = release.selected()
+            self.assertNotEqual(selected, release.CHECKOUT)
+            self.assertIsNone(release.reusable(('other', start[1])))
+            self.assertIsNone(release.reusable((start[0], 'other')))
+            for field in ('verified_prefix', 'check_environment'):
+                with patch.object(build, field, side_effect=ValueError('changed')):
+                    self.assertIsNone(release.reusable(start))
+            file.write_text(json.dumps(dict(data, changes=['different'])))
+            self.assertIsNone(release.reusable(start))
+            file.write_text(json.dumps(data))
+            proof = release.receipt(file.read_bytes())
+            release.record(dict(proof, suites=['unit']))
+            self.assertIsNone(release.reusable(start))
+            release.verify(upgrade=True)  # Missing full evidence runs everything.
+            self.assertEqual([c.args[0] for c in tests.call_args_list], ['unit', 'desktop'])
+            self.assertEqual(release.selected(), selected)
+            tests.side_effect = subprocess.CalledProcessError(1, 'unit')
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.verify()
+            self.assertIsNone(release.reusable(start))
+            self.assertEqual(release.selected(), selected)
+
 
 if __name__ == '__main__':
     unittest.main()

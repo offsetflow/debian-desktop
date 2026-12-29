@@ -1,13 +1,10 @@
 /* See LICENSE file. Static workspace chrome is drawn once per layout. */
 #include <cairo-xlib.h>
+#include <X11/Xlib-xcb.h>
 #include <X11/extensions/shape.h>
 #include <math.h>
 #include <time.h>
 #include <xcb/render.h>
-
-typedef struct {
-	int x, y, w, h;
-} Box;
 
 static struct {
 	Box slots[TAGSLENGTH], device;

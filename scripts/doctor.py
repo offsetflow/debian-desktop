@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -B
 """Diagnose the installed desktop and one local session, without changing either."""
+from __future__ import annotations
+
 import argparse
 from collections import Counter
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ import release
 import wallpapers
 
 LOCAL = Path.home()/'.local'
+BAR_CONFIG = build.DESKTOP/'polybar/config.ini'
 ERRORS = (OSError, ValueError, KeyError, RuntimeError, TypeError, subprocess.SubprocessError)
 
 
@@ -33,15 +36,6 @@ def environment():
     return dict(HOME=str(Path.home()), USER=pwd.getpwuid(os.getuid()).pw_name,
                 PATH='/usr/bin:/bin', LC_ALL='C.UTF-8', PYTHONDONTWRITEBYTECODE='1',
                 GSETTINGS_BACKEND='memory')
-
-
-def version():
-    name = release.selected()
-    if name != release.CHECKOUT:
-        release.verified(name)
-    count = sum(1 for p in release.STORE.glob('*') if release.VERSION.fullmatch(p.name)
-                and not p.is_symlink() and p.is_dir())
-    return 'OK', f'{name}，共保存 {count} 个版本'
 
 
 def installation():
@@ -109,6 +103,7 @@ class Process:
     exe: Path
     display: str = ''
     authority: str = ''
+    config: Path | None = None
 
 
 def processes(proc=Path('/proc')):
@@ -126,6 +121,16 @@ def processes(proc=Path('/proc')):
                 continue
             # /proc/PID/stat starts with pid (comm). Field 22 is starttime.
             stat = (p/'stat').read_text().rsplit(')', 1)[1].split()
+            if stat[0] in ('Z', 'X', 'T', 't'):
+                continue
+            config = None
+            if name in ('desktop-randr', 'polybar'):
+                args = (p/'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
+                if name == 'desktop-randr' and args[1:2] != [b'--watch']:
+                    continue  # Ignore short-lived --outputs / --focus-monitor helpers.
+                if (name == 'polybar' and len(args) == 3 and args[2] == b'main'
+                        and args[1].startswith(b'--config=')):
+                    config = Path(os.fsdecode(args[1][9:]))
             values = {}
             if name not in ('startx', 'xinit'):
                 for item in (p/'environ').read_bytes().split(b'\0'):
@@ -133,7 +138,7 @@ def processes(proc=Path('/proc')):
                     if key == b'DISPLAY' or (key == b'XAUTHORITY' and name == 'dwm'):
                         values[key] = os.fsdecode(value)
             yield Process(int(p.name), int(stat[1]), int(stat[19]), name, exe,
-                          values.get(b'DISPLAY', ''), values.get(b'XAUTHORITY', ''))
+                          values.get(b'DISPLAY', ''), values.get(b'XAUTHORITY', ''), config)
         except (OSError, IndexError, ValueError):
             continue  # A process can exit between reads.
 
@@ -146,15 +151,17 @@ def session(procs, display):
     return candidates[0]
 
 
-def running_version(wm):
-    prefix = wm.exe.parent.parent
-    if wm.exe == LOCAL/'bin/dwm':
-        return release.CHECKOUT, prefix
-    name = prefix.parent.name
-    if (not release.VERSION.fullmatch(name) or release.STORE.is_symlink()
-            or wm.exe != release.STORE/name/'prefix/bin/dwm'):
-        raise ValueError('unmanaged dwm')
-    return name, release.verified(name)
+def owner(path, relative):
+    """Identify the actual binary or bar config, never the caller's inherited prefix."""
+    legacy = build.ROOT/'polybar/config.ini' if relative == BAR_CONFIG else LOCAL/relative
+    if path == legacy:
+        return release.CHECKOUT
+    if path and path.is_relative_to(release.STORE):
+        parts = path.relative_to(release.STORE).parts
+        if (parts and release.VERSION.fullmatch(parts[0])
+                and path == release.STORE/parts[0]/'prefix'/relative):
+            return parts[0]
+    raise ValueError('unmanaged component')
 
 
 def startup(procs, wm, bars, watchers):
@@ -174,8 +181,81 @@ def startup(procs, wm, bars, watchers):
 
 
 class Report(dict):
-    def add(self, key, label, status, detail):
-        self[key] = dict(label=label, status=status, detail=detail)
+    def __init__(self):
+        super().__init__()
+        self.prefixes = {release.CHECKOUT: LOCAL}
+
+    def prefix(self, name):
+        if name not in self.prefixes:
+            if release.STORE.is_symlink():
+                raise ValueError('unexpected symlink')
+            self.prefixes[name] = release.verified(name)
+        return self.prefixes[name]
+
+    def add(self, key, label, status, detail, **fields):
+        self[key] = dict(label=label, status=status, detail=detail, **fields)
+
+    def versions(self):
+        # A release can include uncommitted inputs. Compare actual source hashes,
+        # not commit prefixes (which also change for documentation-only commits).
+        try:
+            head = build.git('rev-parse', 'HEAD').decode().strip()
+            source = build.source()
+            dirty = bool(build.git('--no-optional-locks', 'status', '--porcelain'))
+            detail = f'{head[:12]}，源码 {source[:12]}' + ('，有未提交改动' if dirty else '')
+            self.add('repo', '仓库', 'OK', detail, commit=head, dirty=dirty, source_sha256=source)
+        except ERRORS:
+            self.add('repo', '仓库', 'WARN', '无法读取 Git 或源码摘要')
+        if self['repo']['status'] == 'OK':
+            try:
+                reuse = release.reusable((head, source)) is not None
+                detail = '可复用本机完整验证' if reuse else '下次升级将重新验证'
+                self.add('verification', '升级检查', 'OK', detail, reusable=reuse)
+            except ERRORS:
+                self.add('verification', '升级检查', 'WARN', '无法检查上次验证结果')
+        try:
+            name = release.selected()
+            self.prefix(name)
+            count = sum(1 for p in release.STORE.glob('*') if release.VERSION.fullmatch(p.name)
+                        and not p.is_symlink() and p.is_dir())
+            detail, fields = name, {}
+            if name != release.CHECKOUT:
+                data = release.metadata(name)
+                fields = {k: data[k] for k in ('commit', 'source_sha256', 'dirty')}
+                detail += '，源码 ' + data['source_sha256'][:12]
+                if data['dirty']:
+                    detail += '（含构建时的工作区改动）'
+                if 'source_sha256' in self['repo']:
+                    same = data['source_sha256'] == self['repo']['source_sha256']
+                    fields['matches_repo'] = same
+                    detail += '，与仓库一致' if same else '，与仓库不同'
+            self.add('version', '下次登录', 'OK', f'{detail}，共保存 {count} 个版本',
+                     version=name, **fields)
+        except ERRORS:
+            self.add('version', '下次登录', 'FAIL', '版本校验失败，请检查 make versions')
+
+    def component(self, key, label, peers, relative, wm_version):
+        by_version = {}
+        unknown = []
+        for p in peers:
+            try:
+                name = owner(p.config if relative == BAR_CONFIG else p.exe, relative)
+                self.prefix(name)
+                by_version.setdefault(name, []).append(p.pid)
+            except ERRORS:
+                unknown.append(p.pid)
+        notes = []
+        if not peers:
+            notes.append('未检测到进程')
+        if len(peers) > 1 and relative != BAR_CONFIG:
+            notes.append('进程重复')
+        if unknown:
+            notes.append('无法校验进程归属')
+        if set(by_version) - {wm_version}:
+            notes.append('与 dwm 版本不同')
+        details = [f'{name} × {len(pids)}' for name, pids in sorted(by_version.items())]
+        self.add(key, label, 'WARN' if notes else 'OK', '，'.join(details + notes),
+                 versions=by_version, unverified_pids=unknown)
 
     def check(self, key, label, fn, *args, failure='WARN', hint='读取失败，请稍后复查'):
         try:
@@ -186,24 +266,29 @@ class Report(dict):
             status, detail = failure, hint
         self.add(key, label, status, detail)
 
-    def desktop(self, procs, display):
+    def desktop(self, procs, display, brief=False):
         wm = session(procs, display)
         if not wm:
             self.add('session', '图形会话', 'SKIP', '未匹配到唯一的本地 dwm，多会话时请指定 DISPLAY')
             return
         try:
-            name, prefix = running_version(wm)
+            name = owner(wm.exe, Path('bin/dwm'))
+            prefix = self.prefix(name)
         except ERRORS:
             self.add('session', '当前会话', 'FAIL', '无法校验运行版本，请检查 make versions')
             return
-        self.add('session', '当前会话', 'OK', f'{wm.display}，{name}')
-        peers = [p for p in procs if p.display == wm.display]
+        changed = self.get('version', {}).get('version', name) != name
+        detail = f'{wm.display}，{name}' + ('，下次登录将切换版本' if changed else '')
+        self.add('session', '当前 dwm', 'OK', detail, version=name, display=wm.display, pid=wm.pid)
+        peers = [p for p in procs if p.display.removesuffix('.0') == wm.display.removesuffix('.0')]
         bars = [p for p in peers if p.exe == Path('/usr/bin/polybar')]
-        watchers = [p for p in peers if p.parent == wm.pid and p.exe == prefix/build.LIB/'desktop-randr']
-        lumen = [p for p in peers if p.exe == prefix/'bin/lumen-dwm-compositor']
-        self.add('lumen', 'Lumen', 'OK' if len(lumen) == 1 else 'WARN', f'同版本合成器进程 {len(lumen)} 个')
-        self.add('watcher', '显示器监听', 'OK' if len(watchers) == 1 else 'WARN',
-                 f'同版本监听进程 {len(watchers)} 个')
+        watchers = [p for p in peers if p.name == 'desktop-randr']
+        lumen = [p for p in peers if p.name == 'lumen-dwm-compo']
+        self.component('lumen', 'Lumen', lumen, Path('bin/lumen-dwm-compositor'), name)
+        self.component('bars', '顶栏配置', bars, BAR_CONFIG, name)
+        self.component('watcher', '显示器监听', watchers, build.LIB/'desktop-randr', name)
+        if brief:
+            return
         self.check('startup', '启动估算', startup, procs, wm, bars, watchers)
 
         env = dict(environment(), DISPLAY=wm.display)
@@ -229,16 +314,20 @@ class Report(dict):
         if active:
             self.check('scale', '缩放策略', x11.scaling, read, prefix/build.LIB, active)
             self.check('hdmi', 'HDMI 校色', x11.calibration, read, prefix/build.LIB, active)
-            desktop = build.ROOT if name == release.CHECKOUT else prefix/build.DESKTOP
-            self.check('panels', 'Polybar', x11.panels, read, active, bars, desktop)
+            if self['bars']['unverified_pids']:
+                self.add('panels', 'Polybar', 'WARN', '顶栏配置归属未确认')
+            else:
+                self.check('panels', 'Polybar', x11.panels, read, active, bars)
             self.check('chrome', 'Chrome', x11.chrome, read, root, active)
 
-    def collect(self):
-        self.check('version', '下次登录', version, failure='FAIL', hint='版本校验失败，请检查 make versions')
-        if self['version']['status'] == 'OK':
+    def collect(self, brief=False):
+        self.versions()
+        if not brief and self['version']['status'] == 'OK':
             self.check('install', '桌面安装', installation, failure='FAIL',
                        hint='安装不完整，运行 ./scripts/check.sh --desktop 查看缺项')
-        self.desktop(list(processes()), os.getenv('DISPLAY'))
+        self.desktop(list(processes()), os.getenv('DISPLAY'), brief)
+        if brief:
+            return
         self.check('proxy', '本机代理', proxy, hint='无法读取本机监听表')
         self.check('wallpaper', '壁纸资源', wallpaper)
         self.check('gallery', '扩展图库', gallery)
@@ -247,9 +336,10 @@ class Report(dict):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--json', action='store_true')
+    parser.add_argument('--status', action='store_true', help='只读仓库、版本和会话进程，不连接 X11')
     args = parser.parse_args()
     report = Report()
-    report.collect()
+    report.collect(args.status)
     counts = Counter(row['status'] for row in report.values())
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

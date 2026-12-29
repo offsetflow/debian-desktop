@@ -1,16 +1,14 @@
 """On-demand launcher, Dunst history and saved connections for the desktop hub."""
 from dataclasses import dataclass
-from functools import lru_cache
 import os
-from pathlib import Path
 import re
-import runpy
 from shutil import which
 import threading
 
 from gi.repository import Gio, GLib
 
 from hub_controls import run
+from notification_history import History, relative_time
 
 
 @dataclass(frozen=True)
@@ -149,13 +147,6 @@ def connections(page):
     return rows, status
 
 
-@lru_cache(maxsize=1)
-def history_module():
-    # Load only on the first visit. Reuse Dunst's asynchronous, serialized API.
-    path = Path(__file__).resolve().parents[1] / 'notification-center.py'
-    return runpy.run_path(str(path), run_name='hub_history')
-
-
 def background(work, done):
     def worker():
         try:
@@ -169,17 +160,15 @@ def background(work, done):
 class Lists:
     def __init__(self, changed, notify, dismiss):
         self.changed, self.notify, self.dismiss = changed, notify, dismiss
-        self.history = self.timer = None
+        self.history = None
         self.connecting = set()
         self.launching = False
         self.hide()
 
     def hide(self):
-        if self.timer:
-            GLib.source_remove(self.timer)
         if self.history:
-            self.history.cancel.cancel()
-        self.page = self.history = self.timer = self.enabled = self.session = None
+            self.history.close()
+        self.page = self.history = self.enabled = self.session = None
         self.loading = False
         self.items = self.apps = []
         self.query = self.message = ''
@@ -190,8 +179,7 @@ class Lists:
         self.page = page
         self.message = '正在加载…'
         if page == 'notes':
-            self.history = history_module()['History'](self.notes, self.dismiss)
-            self.timer = GLib.timeout_add_seconds(2, self.refresh_history)
+            self.history = History(self.notes, self.dismiss)
         elif page in ('wifi', 'bluetooth') and enabled is not True:
             name = 'Wi-Fi' if page == 'wifi' else '蓝牙'
             self.message = name + (' 已关闭' if enabled is False else ' 暂不可用')
@@ -231,16 +219,9 @@ class Lists:
                 self.message = '' if self.items else '未找到匹配的应用'
             self.changed()
 
-    def refresh_history(self):
-        if not self.history:
-            return False
-        self.history.request()
-        return True
-
     def notes(self, notes, error):
         if self.page != 'notes':
             return
-        relative_time = history_module()['relative_time']
         items = [
             Row(note.summary or note.appname, ' · '.join(filter(None, (
                 note.appname, relative_time(note.timestamp), note.body))),
@@ -253,7 +234,7 @@ class Lists:
 
     def remove(self, index):
         if self.history and 0 <= index < len(self.items):
-            self.history.request('history-rm', self.items[index].target)
+            self.history.remove(self.items[index].target)
 
     def activate(self, index):
         if not 0 <= index < len(self.items):

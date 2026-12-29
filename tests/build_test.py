@@ -65,6 +65,13 @@ class BuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '源码'):
             build.verified_prefix()
 
+    def test_tracking_an_existing_runtime_file_changes_the_package(self):
+        script = self.source.with_name('new.py')
+        script.write_text('print(1)\n')
+        before = build.source()
+        build.git('add', 'x11/new.py')
+        self.assertNotEqual(build.source(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -336,6 +336,7 @@ monitorpx(const Monitor *m, int pixels)
 }
 
 #include "motion.h"
+#include "layouts.h"
 #include "overview.h"
 
 /* compile-time check if all tags fit into an unsigned int bit array. */
@@ -1414,67 +1415,6 @@ managealtbar(Window win, XWindowAttributes *wa)
 }
 
 void
-magicgrid(Monitor *m)
-{
-	unsigned int ch, cols, cw, cx, cy, dx, i, ih, iv, n, oh, ov, overcols, rows;
-	Client *c;
-	unsigned int bw;
-
-	for (n = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), n++);
-	if (n == 0)
-		return;
-
-	oh = gapsenabled && !(smartgaps && n == 1) ? monitorpx(m, currentgappoh) : 0;
-	ov = gapsenabled && !(smartgaps && n == 1) ? monitorpx(m, currentgappov) : 0;
-	ih = gapsenabled && n > 1 ? monitorpx(m, currentgappih) : 0;
-	iv = gapsenabled && n > 1 ? monitorpx(m, currentgappiv) : 0;
-
-	if (n == 1) {
-		c = nexttiled(m->clients);
-		c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-		resize(c, m->wx, m->wy, m->ww - 2 * (shouldhideborder(c) ? 0 : c->bw), m->wh - 2 * (shouldhideborder(c) ? 0 : c->bw), 0);
-		return;
-	}
-
-	if (n == 2) {
-		c = nexttiled(m->clients);
-		c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-		bw = c->bw;
-		cw = (m->ww - 2 * ov - ih) / 2;
-		ch = (m->wh - 2 * oh) * 0.65;
-		cy = m->wy + (m->wh - ch) / 2;
-		resize(c, m->wx + ov, cy,
-			cw - 2 * bw, ch - 2 * bw, 0);
-		c = nexttiled(c->next);
-		c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-		bw = c->bw;
-		resize(c, m->wx + ov + cw + ih, cy,
-			cw - 2 * bw, ch - 2 * bw, 0);
-		return;
-	}
-
-	for (cols = 1; cols * cols < n; cols++);
-	rows = ((cols - 1) * cols >= n) ? cols - 1 : cols;
-	cw = (m->ww - 2 * ov - (cols - 1) * ih) / cols;
-	ch = (m->wh - 2 * oh - (rows - 1) * iv) / rows;
-	overcols = n % cols;
-	dx = overcols
-		? (m->ww - (overcols * cw + (overcols - 1) * ih)) / 2
-		: ov;
-
-	for (i = 0, c = nexttiled(m->clients); c; c = nexttiled(c->next), i++) {
-		c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-		bw = c->bw;
-		cx = ov + (i % cols) * (cw + ih);
-		cy = oh + (i / cols) * (ch + iv);
-		if (overcols && i >= n - overcols)
-			cx = dx + (i - (n - overcols)) * (cw + ih);
-		resize(c, m->wx + cx, m->wy + cy,
-			cw - 2 * bw, ch - 2 * bw, 0);
-	}
-}
-
-void
 mappingnotify(XEvent *e)
 {
 	XMappingEvent *ev = &e->xmapping;
@@ -1496,23 +1436,6 @@ maprequest(XEvent *e)
 		managealtbar(ev->window, &wa);
 	else if (!wintoclient(ev->window))
 		manage(ev->window, &wa);
-}
-
-void
-monocle(Monitor *m)
-{
-	unsigned int n = 0;
-	Client *c;
-
-	for (c = m->clients; c; c = c->next)
-		if (ISVISIBLE(c))
-			n++;
-	if (n > 0) /* override layout symbol */
-		snprintf(m->ltsymbol, sizeof m->ltsymbol, "[%d]", n);
-	for (c = nexttiled(m->clients); c; c = nexttiled(c->next)) {
-		c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-		resize(c, m->wx, m->wy, m->ww - 2 * c->bw, m->wh - 2 * c->bw, 0);
-	}
 }
 
 unsigned int
@@ -1888,7 +1811,7 @@ run(void)
 			struct pollfd fds[] = {
 				{ ConnectionNumber(dpy), POLLIN, 0 },
 				{ quitmenu ? fileno(quitmenu) : -1, POLLIN, 0 },
-				{ grid.watch ? xcb_get_file_descriptor(grid.watch) : -1, POLLIN, 0 },
+				{ thumbnailfd(), POLLIN, 0 },
 			};
 			if (poll(fds, LENGTH(fds), XPending(dpy) ? 0 : timeout) < 0) {
 				if (errno == EINTR)
@@ -2333,48 +2256,6 @@ tagmon(const Arg *arg)
 			m->wy + MAX(0, MIN(dy, m->wh - height - 2 * bw)), width, height);
 	}
 	sendmon(c, m);
-}
-
-void
-tile(Monitor *m)
-{
-	unsigned int i, n, h, ih, iv, mw, my, oh, ov, ty;
-	Client *c;
-	unsigned int bw;
-
-	n = numtiledvisible(m);
-	if (n == 0)
-		return;
-
-	oh = gapsenabled && !(smartgaps && n == 1) ? monitorpx(m, currentgappoh) : 0;
-	ov = gapsenabled && !(smartgaps && n == 1) ? monitorpx(m, currentgappov) : 0;
-	ih = gapsenabled && n > 1 ? monitorpx(m, currentgappih) : 0;
-	iv = gapsenabled && n > 1 ? monitorpx(m, currentgappiv) : 0;
-
-	if (n > m->nmaster)
-		mw = m->nmaster ? (m->ww - 2 * ov - ih) * m->mfact : 0;
-	else
-		mw = m->ww - 2 * ov;
-	for (i = 0, my = ty = oh, c = nexttiled(m->clients);
-	     c; c = nexttiled(c->next), i++)
-		if (i < m->nmaster) {
-			c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-			bw = c->bw;
-			h = (m->wh - my - oh
-			   - iv * (MIN(n, m->nmaster) - i - 1))
-			  / (MIN(n, m->nmaster) - i);
-			resize(c, m->wx + ov, m->wy + my,
-				mw - 2 * bw, h - 2 * bw, 0);
-			my += HEIGHT(c) + iv;
-		} else {
-			c->bw = shouldhideborder(c) ? 0 : monitorpx(c->mon, borderpx);
-			bw = c->bw;
-			h = (m->wh - ty - oh - iv * (n - i - 1)) / (n - i);
-			resize(c, m->wx + ov + mw + ih, m->wy + ty,
-				m->ww - mw - 2 * ov - ih - 2 * bw,
-				h - 2 * bw, 0);
-			ty += HEIGHT(c) + iv;
-		}
 }
 
 void

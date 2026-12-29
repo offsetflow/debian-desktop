@@ -1,16 +1,11 @@
 #!/usr/bin/python3
 """macOS-inspired notification history popup backed by Dunst."""
 
-import html
-import json
 import os
-import re
 import signal
 import sys
 import time
 import warnings
-from collections import deque
-from dataclasses import dataclass
 from pathlib import Path
 
 try:
@@ -21,11 +16,13 @@ try:
     gi.require_version("Gdk", "3.0")
     gi.require_version("Pango", "1.0")
     gi.require_version("PangoCairo", "1.0")
-    from gi.repository import Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+    from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 except (ImportError, ValueError):
     if __name__ != "__main__":
         raise
     sys.exit("notification-center: install python3-gi, python3-gi-cairo and gir1.2-gtk-3.0")
+
+from widgets.notification_history import History, Notification, relative_time
 
 
 WINDOW_WIDTH = 470
@@ -47,20 +44,6 @@ BLUE = (0.04, 0.52, 1.0, 1.0)
 CYAN = (0.32, 0.73, 1.0, 1.0)
 MINT = (0.37, 0.86, 0.67, 1.0)
 PINK = (1.0, 0.43, 0.66, 1.0)
-
-TAG_PATTERN = re.compile(r"<[^>]*>")
-SPACE_PATTERN = re.compile(r"\s+")
-
-
-@dataclass
-class Notification:
-    notification_id: int
-    appname: str
-    summary: str
-    body: str
-    category: str
-    urgency: str
-    timestamp: int
 
 
 def rounded_rectangle(cr, x, y, width, height, radius):
@@ -117,71 +100,6 @@ def draw_text(
     PangoCairo.show_layout(cr, layout)
 
 
-def clean_text(value):
-    text = html.unescape(str(value or ""))
-    text = TAG_PATTERN.sub("", text)
-    return SPACE_PATTERN.sub(" ", text).strip()
-
-
-def unwrap_variant(value, default=""):
-    if isinstance(value, dict) and "data" in value:
-        return value.get("data", default)
-    return value if value is not None else default
-
-
-def parse_dunst_history(payload):
-    history = json.loads(payload)
-    raw_data = history["data"]
-
-    # busctl serializes Dunst's aa{sv} return value as one outer result array
-    # containing the actual notification dictionaries.
-    if len(raw_data) == 1 and isinstance(raw_data[0], list):
-        raw_items = raw_data[0]
-    else:
-        raw_items = raw_data
-
-    return decode_notifications(raw_items)
-
-
-def decode_notifications(raw_items):
-    notifications = []
-    for raw_item in raw_items:
-        fields = {}
-        if isinstance(raw_item, list):
-            for field_group in raw_item:
-                if isinstance(field_group, dict):
-                    fields.update(field_group)
-        elif isinstance(raw_item, dict):
-            fields.update(raw_item)
-
-        values = {key: unwrap_variant(value) for key, value in fields.items()}
-        try:
-            notification_id = int(values.get("id", 0))
-            timestamp = int(values.get("timestamp", 0))
-        except (TypeError, ValueError):
-            continue
-        if not 0 <= notification_id <= 0xFFFFFFFF:
-            continue
-
-        appname = clean_text(values.get("appname")) or "系统通知"
-        summary = clean_text(values.get("summary")) or appname
-        body = clean_text(values.get("body"))
-        notifications.append(
-            Notification(
-                notification_id=notification_id,
-                appname=appname,
-                summary=summary,
-                body=body,
-                category=clean_text(values.get("category")),
-                urgency=clean_text(values.get("urgency")) or "NORMAL",
-                timestamp=timestamp,
-            )
-        )
-
-    notifications.sort(key=lambda item: item.timestamp, reverse=True)
-    return notifications
-
-
 def demo_notifications():
     now = int(time.monotonic() * 1_000_000)
     return [
@@ -207,19 +125,6 @@ def demo_notifications():
     ]
 
 
-def relative_time(timestamp):
-    if timestamp <= 0:
-        return ""
-    age = max(0, time.monotonic() - timestamp / 1_000_000)
-    if age < 60:
-        return "刚刚"
-    if age < 3600:
-        return f"{int(age // 60)} 分钟前"
-    if age < 86400:
-        return f"{int(age // 3600)} 小时前"
-    return f"{int(age // 86400)} 天前"
-
-
 def icon_style(notification):
     identity = " ".join(
         (
@@ -237,135 +142,6 @@ def icon_style(notification):
     if any(word in identity for word in ("mail", "email", "邮件")):
         return PINK, "\uf0e0"
     return BLUE, "\uf0f3"
-
-
-class History:
-    """One outstanding Dunst request. Never block GTK on the bus or a CLI helper."""
-
-    DEST = "org.freedesktop.Notifications"
-    PATH = "/org/freedesktop/Notifications"
-    IFACE = "org.dunstproject.cmd0"
-    METHODS = {
-        "history": "NotificationListHistory",
-        "history-clear": "NotificationClearHistory",
-        "history-rm": "NotificationRemoveFromHistory",
-        "history-pop": "NotificationPopHistory",
-        "close": "NotificationCloseLast",
-    }
-
-    def __init__(self, update, dismiss, archive=False):
-        self.update = update
-        self.dismiss = dismiss
-        self.actions = deque()
-        self.bus = None
-        self.pending = False
-        self.cancel = Gio.Cancellable()
-        self.remaining = 50 if archive else 0
-        self.cli = os.getenv("DUNSTCTL_BIN")
-        if self.cli:
-            self.request("count" if archive else "history")
-        else:
-            self.pending = True
-            Gio.bus_get(Gio.BusType.SESSION, self.cancel, self.connected)
-
-    def connected(self, _source, result):
-        self.pending = False
-        try:
-            self.bus = Gio.bus_get_finish(result)
-        except GLib.Error:
-            self.cli = "/usr/bin/dunstctl"
-        self.request("count" if self.remaining else "history")
-
-    def request(self, action="history", notification_id=None):
-        if self.cancel.is_cancelled():
-            return
-        if self.pending:
-            if action != "history":
-                self.actions.append((action, notification_id))
-            return
-        self.pending = True
-        if self.cli:
-            self.command(action, notification_id)
-            return
-        interface = self.IFACE
-        if action == "count":
-            interface = "org.freedesktop.DBus.Properties"
-            method = "Get"
-            args = GLib.Variant("(ss)", (self.IFACE, "displayedLength"))
-        else:
-            method = self.METHODS[action]
-            args = None if notification_id is None else GLib.Variant("(u)", (notification_id,))
-        self.bus.call(self.DEST, self.PATH, interface, method, args, None,
-                      Gio.DBusCallFlags.NO_AUTO_START, 2000, self.cancel, self.received,
-                      (action, notification_id))
-
-    def received(self, bus, result, command):
-        action, notification_id = command
-        try:
-            reply = bus.call_finish(result).unpack()
-            data = reply[0] if reply else None
-            if action == "history":
-                data = decode_notifications(data)
-        except GLib.Error as error:
-            # Only replay unsupported methods, never retry a timed-out mutation.
-            if any(error.matches(Gio.dbus_error_quark(), code) for code in
-                   (Gio.DBusError.UNKNOWN_METHOD, Gio.DBusError.UNKNOWN_INTERFACE,
-                    Gio.DBusError.UNKNOWN_PROPERTY)):
-                self.cli = "/usr/bin/dunstctl"
-                self.command(action, notification_id)
-                return
-            self.complete(action, error="通知服务未启动")
-        except (TypeError, ValueError, KeyError):
-            self.complete(action, error="无法读取通知历史")
-        else:
-            self.complete(action, data)
-
-    def command(self, action, notification_id):
-        args = ["timeout", "2", self.cli, action]
-        if action == "count":
-            args.append("displayed")
-        elif notification_id is not None:
-            args.append(str(notification_id))
-        try:
-            proc = Gio.Subprocess.new(args, Gio.SubprocessFlags.STDOUT_PIPE |
-                                      Gio.SubprocessFlags.STDERR_SILENCE)
-            proc.communicate_utf8_async(None, self.cancel, self.command_done, action)
-        except GLib.Error:
-            self.complete(action, error="通知服务未启动")
-
-    def command_done(self, proc, result, action):
-        try:
-            _, text, _ = proc.communicate_utf8_finish(result)
-            if not proc.get_successful():
-                self.complete(action, error="通知服务未启动")
-                return
-            data = parse_dunst_history(text) if action == "history" else text
-        except GLib.Error:
-            self.complete(action, error="通知服务未启动")
-        except (TypeError, ValueError, KeyError):
-            self.complete(action, error="无法读取通知历史")
-        else:
-            self.complete(action, data)
-
-    def complete(self, action, data=None, error=""):
-        self.pending = False
-        if self.cancel.is_cancelled():
-            return
-        # Dunst 1.12 only archives one card with CloseAll. Close individually.
-        if (action == "count" and self.remaining and not error
-                and str(data).strip().isdigit() and int(data) > 0):
-            self.remaining -= 1
-            self.request("close")
-        elif action == "close" and self.remaining and not error:
-            self.request("count")
-        elif action == "history-pop":
-            self.dismiss()
-        elif self.actions:
-            self.request(*self.actions.popleft())
-        elif action == "history":
-            self.update(data or [], error)
-        else:
-            self.request()
 
 
 class NotificationCenter(Gtk.Window):
@@ -422,12 +198,7 @@ class NotificationCenter(Gtk.Window):
 
         if not self.demo:
             self.history = History(self.update_history, self.destroy, archive)
-            self.refresh_timer = GLib.timeout_add_seconds(2, self.refresh_history)
-            self.connect("destroy", self.stop_history)
-
-    def stop_history(self, _window):
-        GLib.source_remove(self.refresh_timer)
-        self.history.cancel.cancel()
+            self.connect("destroy", lambda _: self.history.close())
 
     def display_state(self):
         visible = self.notifications[self.offset:self.offset + VISIBLE_CARDS]
@@ -440,10 +211,6 @@ class NotificationCenter(Gtk.Window):
         self.offset = min(self.offset, max(0, len(self.notifications) - VISIBLE_CARDS))
         if self.display_state() != self.last_drawn:
             self.area.queue_draw()
-
-    def refresh_history(self):
-        self.history.request()
-        return GLib.SOURCE_CONTINUE
 
     def on_draw(self, _widget, cr):
         # A hover paint must not acknowledge a newly elapsed minute on other
@@ -662,7 +429,7 @@ class NotificationCenter(Gtk.Window):
                 self.notifications = []
                 self.area.queue_draw()
             else:
-                self.history.request("history-clear")
+                self.history.clear()
             return True
 
         selected_index = None
@@ -678,7 +445,7 @@ class NotificationCenter(Gtk.Window):
             if self.demo:
                 self.destroy()
             else:
-                self.history.request("history-pop", notification.notification_id)
+                self.history.redisplay(notification.notification_id)
             return True
         if event.button == 3:
             if self.demo:
@@ -686,7 +453,7 @@ class NotificationCenter(Gtk.Window):
                 self.offset = min(self.offset, max(0, len(self.notifications) - VISIBLE_CARDS))
                 self.area.queue_draw()
             else:
-                self.history.request("history-rm", notification.notification_id)
+                self.history.remove(notification.notification_id)
             return True
         return False
 
@@ -720,7 +487,7 @@ class NotificationCenter(Gtk.Window):
             self.scroll_by(-1)
             return True
         if key in ("r", "R") and not self.demo:
-            self.history.request()
+            self.history.refresh()
             return True
         return False
 

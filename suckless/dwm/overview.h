@@ -1,44 +1,13 @@
 /* See LICENSE file. One named source per client, one live tile per membership.
  * All X resources and the damage connection exist only during the overview. */
-#include <X11/Xlib-xcb.h>
-#include <xcb/composite.h>
-#include <xcb/damage.h>
 #include "overview_ui.h"
-
-typedef struct {
-	xcb_pixmap_t image;
-	xcb_void_cookie_t name;
-	xcb_get_window_attributes_cookie_t attributes;
-	xcb_get_geometry_cookie_t geometry;
-} ThumbnailRequest;
-
-typedef struct {
-	Window client;
-	Picture image;
-	int width, height, border;
-	xcb_damage_damage_t damage;
-	int dirty, invalid;
-} Source;
-
-typedef struct {
-	Box box;
-	int tag;
-	unsigned long z;
-	Window win;
-	Pixmap pixels;
-	Picture dst;
-	Source *source;
-} Card;
+#include "overview_thumbnails.h"
 
 static Monitor *overviewmon;
 static struct {
-	xcb_connection_t *watch;
-	int event, pending, rebuild;
-	long long refreshed;
-	Source *sources;
-	Card *cards, *selected, *pressed;
+	Card *selected, *pressed;
 	unsigned long raised;
-	int count, n, slot, px, py;
+	int rebuild, slot, px, py;
 	Window lift;
 } grid;
 
@@ -54,93 +23,6 @@ overlay(Box b, char *class, char *title)
 	return win;
 }
 
-/* Queue every request before waiting for replies. The named pixmap remains
- * valid even if a client exits or resizes before the next frame. */
-static void
-requestthumbnails(xcb_connection_t *xc, Monitor *m, ThumbnailRequest *requests, Source *sources)
-{
-	XFlush(dpy);
-	for (Client *c = m->clients; c; c = c->next, requests++, sources++) {
-		/* Moving a window preserves its named pixmap. A resize replaces
-		 * it. Transfer the subscription together with any pending damage. */
-		for (int j = 0; j < grid.n; j++) {
-			Source *old = &grid.sources[j];
-			if (old->client != c->win || !old->image || old->invalid ||
-			    (grid.watch && !old->damage) ||
-			    old->width != c->w || old->height != c->h || old->border != c->bw)
-				continue;
-			*sources = *old;
-			old->image = old->damage = None;
-			grid.pending |= sources->dirty;
-			break;
-		}
-		if (sources->image)
-			continue;
-		xcb_pixmap_t image = xcb_generate_id(xc);
-		if (image == (xcb_pixmap_t)-1)
-			continue;
-		requests->image = image;
-		requests->name = xcb_composite_name_window_pixmap_checked(xc, c->win, image);
-		requests->attributes = xcb_get_window_attributes(xc, c->win);
-		requests->geometry = xcb_get_geometry(xc, c->win);
-	}
-	xcb_flush(xc);
-}
-
-static void
-namesource(xcb_connection_t *xc, ThumbnailRequest *request, Client *c, Source *src)
-{
-	src->client = c->win;
-	if (!request->image)
-		return;
-	xcb_get_window_attributes_reply_t *a =
-	    xcb_get_window_attributes_reply(xc, request->attributes, NULL);
-	xcb_get_geometry_reply_t *g = xcb_get_geometry_reply(xc, request->geometry, NULL);
-	xcb_generic_error_t *err = xcb_request_check(xc, request->name);
-	XRenderPictFormat *fmt = XRenderFindVisualFormat(dpy, c->visual);
-	if (!err && a && g && fmt && a->map_state == XCB_MAP_STATE_VIEWABLE &&
-	    a->visual == XVisualIDFromVisual(c->visual) && g->width && g->height) {
-		src->image = XRenderCreatePicture(dpy, request->image, fmt, 0, NULL);
-		src->width = g->width;
-		src->height = g->height;
-		src->border = g->border_width;
-		XRenderSetPictureFilter(dpy, src->image, FilterBilinear, NULL, 0);
-		if (grid.watch) {
-			src->damage = xcb_generate_id(grid.watch);
-			xcb_damage_create(grid.watch, src->damage, c->win,
-					  XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
-		}
-	}
-	if (!err)
-		XFreePixmap(dpy, request->image);
-	free(err);
-	free(g);
-	free(a);
-}
-
-static void
-thumbnail(Card *card)
-{
-	Source *s = card->source;
-	int w = card->box.w, h = card->box.h;
-	XRenderColor matte = { 0x1515, 0x2222, 0x3737, 0xffff };
-	XRenderFillRectangle(dpy, PictOpSrc, card->dst, &matte, 0, 0, w, h);
-	if (s->image) {
-		double ratio = MIN((double)w / s->width, (double)h / s->height);
-		int width = MAX(1, (int)round(s->width * ratio));
-		int height = MAX(1, (int)round(s->height * ratio));
-		XTransform scale = { { { XDoubleToFixed((double)s->width / width), 0,
-					 XDoubleToFixed(s->border) },
-				       { 0, XDoubleToFixed((double)s->height / height),
-					 XDoubleToFixed(s->border) },
-				       { 0, 0, XDoubleToFixed(1) } } };
-		XRenderSetPictureTransform(dpy, s->image, &scale);
-		XRenderComposite(dpy, PictOpOver, s->image, None, card->dst, 0, 0, 0, 0,
-				 (w - width) / 2, (h - height) / 2, width, height);
-	}
-	XClearWindow(dpy, card->win);
-}
-
 static void
 stopdrag(void)
 {
@@ -148,52 +30,6 @@ stopdrag(void)
 	if (grid.lift)
 		XDestroyWindow(dpy, grid.lift);
 	grid.lift = None;
-}
-
-static void
-freecards(Card *cards, int count, Source *sources, int n)
-{
-	for (int i = 0; i < count; i++) {
-		if (cards[i].win)
-			XDestroyWindow(dpy, cards[i].win);
-		if (cards[i].dst)
-			XRenderFreePicture(dpy, cards[i].dst);
-		if (cards[i].pixels)
-			XFreePixmap(dpy, cards[i].pixels);
-	}
-	for (int i = 0; i < n; i++) {
-		if (sources[i].image)
-			XRenderFreePicture(dpy, sources[i].image);
-		if (grid.watch && sources[i].damage)
-			xcb_damage_destroy(grid.watch, sources[i].damage);
-	}
-	free(cards);
-	free(sources);
-}
-
-/* Let Xlib keep its native event queue. The independent DAMAGE socket wakes
- * poll only for modified clients. Disconnecting releases all subscriptions. */
-static void
-watchclients(void)
-{
-	/* unmanage() may have a buffered UngrabServer, especially when closing
-	 * the last visible window. Release it before connecting another client. */
-	if (grid.watch)
-		return;
-	XFlush(dpy);
-	grid.watch = xcb_connect(DisplayString(dpy), NULL);
-	const xcb_query_extension_reply_t *ext = xcb_get_extension_data(grid.watch, &xcb_damage_id);
-	if (ext && ext->present) {
-		grid.event = ext->first_event + XCB_DAMAGE_NOTIFY;
-		xcb_damage_query_version_reply_t *v = xcb_damage_query_version_reply(
-		    grid.watch, xcb_damage_query_version(grid.watch, 1, 1), NULL);
-		if (v) {
-			free(v);
-			return;
-		}
-	}
-	xcb_disconnect(grid.watch);
-	grid.watch = NULL;
 }
 
 static void
@@ -223,8 +59,8 @@ static Card *
 firstcard(int slot, Window prefer)
 {
 	Card *first = NULL;
-	for (int i = 0; i < grid.count; i++) {
-		Card *p = grid.cards + i;
+	for (int i = 0; i < previews.count; i++) {
+		Card *p = previews.cards + i;
 		if (p->tag != slot)
 			continue;
 		if (p->source->client == prefer)
@@ -251,28 +87,37 @@ cardbounds(Monitor *m, Client *c, int slot, int n, int index)
 		b.h = MIN(h, HEIGHT(c) * h / m->wh);
 		b.x = MAX(0, MIN(w - b.w, (c->x - m->wx) * w / m->ww));
 		b.y = MAX(0, MIN(h - b.h, (c->y - m->wy) * h / m->wh));
-	} else if (n > 1 && layout == tile) {
-		int masters = MIN(n, m->nmaster);
-		int left = index < masters;
-		int split = n == masters ? w : masters ? (int)(w * m->mfact) : 0;
-		int rows = left ? masters : n - masters;
-		b.x = left ? 0 : split;
-		b.w = left ? split : w - split;
-		b.y = (left ? index : index - masters) * h / rows;
-		b.h = h / rows;
-	} else if (n > 1 && layout == magicgrid) {
-		int cols = (int)ceil(sqrt(n)), rows = (n + cols - 1) / cols;
-		int last = index / cols == rows - 1 ? cols * rows - n : 0;
-		b.w = w / cols;
-		b.h = n == 2 ? h * .65 : h / rows;
-		b.x = (index % cols) * b.w + last * b.w / 2;
-		b.y = n == 2 ? (h - b.h) / 2 : (index / cols) * b.h;
+	} else {
+		b = parkedtile(m, b, n, index);
 	}
 	b.x += m->wx + area.x + gutter + gutter / 2;
 	b.y += m->wy + area.y + gutter + gutter / 2;
 	b.w = MAX(2, b.w - gutter);
 	b.h = MAX(2, b.h - gutter);
 	return b;
+}
+
+/* A drop normally keeps each card at the same index. When a shared
+ * membership moves, only reuse the card whose old tag was removed. */
+static Card *
+previouscard(Client *c, int tag, int index)
+{
+	if (index < previews.count) {
+		Card *p = &previews.cards[index];
+		if (p->win && p->source->client == c->win && p->tag == tag)
+			return p;
+	}
+	Card *removed = NULL;
+	for (int i = 0; i < previews.count; i++) {
+		Card *p = &previews.cards[i];
+		if (!p->win || p->source->client != c->win)
+			continue;
+		if (p->tag == tag)
+			return p;
+		if (!removed && !(c->tags & (1U << p->tag)))
+			removed = p;
+	}
+	return removed;
 }
 
 static void
@@ -282,7 +127,7 @@ buildcards(Window prefer, unsigned int slots)
 	int n = 0, count = 0, totals[TAGSLENGTH] = { 0 }, pos[TAGSLENGTH] = { 0 };
 	stopdrag();
 	grid.selected = NULL;
-	grid.pending = grid.rebuild = 0;
+	grid.rebuild = 0;
 	for (Client *c = m->clients; c; c = c->next) {
 		n++;
 		for (int j = 0; j < deck.count; j++)
@@ -291,74 +136,36 @@ buildcards(Window prefer, unsigned int slots)
 				totals[j] += !c->isfloating;
 			}
 	}
-	watchclients();
-	Source *sources = ecalloc(MAX(n, 1), sizeof *sources);
-	Card *cards = ecalloc(MAX(count, 1), sizeof *cards);
-	ThumbnailRequest *requests = ecalloc(MAX(n, 1), sizeof *requests);
-	xcb_connection_t *xc = XGetXCBConnection(dpy);
-	requestthumbnails(xc, m, requests, sources);
+	CardSet next = capturecards(m, n, count);
+	Card *cards = next.cards;
 	int i = 0, k = 0;
 	for (Client *c = m->clients; c; c = c->next, i++) {
-		int reused = sources[i].image != None;
-		if (!reused)
-			namesource(xc, &requests[i], c, &sources[i]);
 		for (int j = 0; j < deck.count; j++) {
 			if (!(c->tags & (1U << j)))
 				continue;
+			Card *old = previouscard(c, j, k);
 			Card *p = &cards[k++];
-			p->source = &sources[i];
+			p->source = &next.sources[i];
 			p->tag = j;
 			Box b = cardbounds(m, c, j, totals[j], pos[j]);
 			pos[j] += !c->isfloating;
 			p->box = b;
 			/* Reuse the X window across drops, so Lumen can interpolate
 			 * from its current position rather than replaying entry. */
-			Card *old = firstcard(j, c->win);
-			if (!old || old->source->client != c->win) {
-				old = NULL;
-				for (int t = 0; t < grid.count; t++)
-					if (grid.cards[t].win &&
-					    grid.cards[t].source->client == c->win &&
-					    !(c->tags & (1U << grid.cards[t].tag))) {
-						old = &grid.cards[t];
-						break;
-					}
-			}
-			if (old && old->win) {
+			if (old) {
 				p->win = old->win;
 				old->win = None;
 				if (b.x != old->box.x || b.y != old->box.y ||
 				    b.w != old->box.w || b.h != old->box.h)
 					XMoveResizeWindow(dpy, p->win, b.x, b.y, b.w, b.h);
-				if (b.w == old->box.w && b.h == old->box.h) {
-					p->pixels = old->pixels;
-					p->dst = old->dst;
-					old->pixels = old->dst = None;
-				}
 			} else {
 				p->win = overlay(b, "DwmOverviewCard", "dwm thumbnail");
 			}
-			int repaint = !p->pixels || !reused;
-			if (!p->pixels) {
-				p->pixels = XCreatePixmap(dpy, root, b.w, b.h, DefaultDepth(dpy, screen));
-				p->dst = XRenderCreatePicture(
-				    dpy, p->pixels,
-				    XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen)), 0, NULL);
-				XSetWindowBackgroundPixmap(dpy, p->win, p->pixels);
-			}
-			if (repaint)
-				thumbnail(p);
+			paintthumbnail(p, old);
 			publishmotion(p->win, m, DWM_CARD, 0, c->win, NULL);
 		}
 	}
-	free(requests);
-	freecards(grid.cards, grid.count, grid.sources, grid.n);
-	if (grid.watch)
-		xcb_flush(grid.watch);
-	grid.cards = cards;
-	grid.count = count;
-	grid.sources = sources;
-	grid.n = n;
+	replacecards(next);
 	paintdeck(m, slots);
 	XMapRaised(dpy, overviewwin);
 	/* Mirror the stacking order for pointer hits, including overlapping
@@ -368,13 +175,11 @@ buildcards(Window prefer, unsigned int slots)
 		XMapRaised(dpy, cards[j].win);
 		cards[j].z = ++grid.raised;
 	}
-	for (Client *c = m->clients; c; c = c->next)
-		if (c->isfloating)
-			for (int j = 0; j < count; j++)
-				if (cards[j].source->client == c->win) {
-					XRaiseWindow(dpy, cards[j].win);
-					cards[j].z = ++grid.raised;
-				}
+	for (int j = 0; j < count; j++)
+		if (cards[j].source->floating) {
+			XRaiseWindow(dpy, cards[j].win);
+			cards[j].z = ++grid.raised;
+		}
 	selectcard(grid.slot, firstcard(grid.slot, prefer));
 	if (deck.frame)
 		XMapRaised(dpy, deck.frame);
@@ -400,9 +205,7 @@ clearoverview(int slot, Card *selected)
 		restack(m);
 		overviewtransition = 0;
 	}
-	freecards(grid.cards, grid.count, grid.sources, grid.n);
-	if (grid.watch)
-		xcb_disconnect(grid.watch);
+	closecards();
 	freedeck();
 	if (deck.frame)
 		XDestroyWindow(dpy, deck.frame);
@@ -473,8 +276,8 @@ static Card *
 cardat(int x, int y)
 {
 	Card *top = NULL;
-	for (int i = 0; i < grid.count; i++) {
-		Card *p = &grid.cards[i];
+	for (int i = 0; i < previews.count; i++) {
+		Card *p = &previews.cards[i];
 		if ((!top || p->z > top->z) && inside(p->box, x, y))
 			top = p;
 	}
@@ -484,10 +287,10 @@ cardat(int x, int y)
 static void
 cyclecard(int reverse)
 {
-	if (!grid.count)
+	if (!previews.count)
 		return;
-	int i = grid.selected ? grid.selected - grid.cards : (reverse ? 0 : -1);
-	Card *p = grid.cards + ((i + grid.count + (reverse ? -1 : 1)) % grid.count);
+	int i = grid.selected ? grid.selected - previews.cards : (reverse ? 0 : -1);
+	Card *p = previews.cards + ((i + previews.count + (reverse ? -1 : 1)) % previews.count);
 	selectcard(p->tag, p);
 }
 
@@ -662,15 +465,8 @@ overviewevent(XEvent *e)
 	case ConfigureNotify:
 		if (e->xconfigure.window == root)
 			clearoverview(-1, NULL);
-		else
-			for (int j = 0; j < grid.n; j++) {
-				Source *s = &grid.sources[j];
-				if (s->client == e->xconfigure.window && s->image &&
-				    (s->width != e->xconfigure.width ||
-				     s->height != e->xconfigure.height ||
-				     s->border != e->xconfigure.border_width))
-					s->invalid = grid.rebuild = 1;
-			}
+		else if (invalidatethumbnail(&e->xconfigure))
+			grid.rebuild = 1;
 		break;
 	case MapRequest:
 	case ClientMessage:
@@ -681,55 +477,21 @@ overviewevent(XEvent *e)
 	return 0;
 }
 
-/* NonEmpty damage stays latched until this frame is sampled. A busy terminal
- * therefore costs at most one scaled copy per card per frame, without polling
- * static windows. The clock is the only wakeup when everything is still. */
 static int
 overviewtick(void)
 {
 	long long now = overviewms();
 	if (grid.rebuild)
 		buildcards(grid.selected ? grid.selected->source->client : None, TAGMASK);
-	if (grid.watch) {
-		xcb_generic_event_t *ev;
-		while ((ev = xcb_poll_for_event(grid.watch))) {
-			if ((ev->response_type & 127) == grid.event) {
-				xcb_damage_notify_event_t *note = (void *)ev;
-				for (int j = 0; j < grid.n; j++)
-					if (grid.sources[j].damage == note->damage)
-						grid.sources[j].dirty = grid.pending = 1;
-			}
-			free(ev);
-		}
-		if (xcb_connection_has_error(grid.watch)) {
-			xcb_disconnect(grid.watch);
-			grid.watch = NULL;
-			for (int j = 0; j < grid.n; j++)
-				grid.sources[j].damage = None;
-		}
-	}
-	if (grid.pending && now - grid.refreshed >= 16) {
-		for (int j = 0; j < grid.n; j++)
-			if (grid.watch && grid.sources[j].dirty)
-				xcb_damage_subtract(grid.watch, grid.sources[j].damage, None, None);
-		if (grid.watch)
-			xcb_flush(grid.watch);
-		for (int i = 0; i < grid.count; i++)
-			if (grid.cards[i].source->dirty)
-				thumbnail(&grid.cards[i]);
-		for (int j = 0; j < grid.n; j++)
-			grid.sources[j].dirty = 0;
-		grid.pending = 0;
-		grid.refreshed = now;
-	}
+	int delay = refreshthumbnails(now);
 	if (deck.next && now >= deck.next)
 		moveframe(overviewmon, grid.slot, now);
 	time_t wall = time(NULL);
 	if (wall / 60 != deck.minute)
 		refreshclock(overviewmon, wall);
 	int timeout = (60 - wall % 60) * 1000;
-	if (grid.pending)
-		timeout = MIN(timeout, grid.refreshed + 16 - now);
+	if (delay >= 0)
+		timeout = MIN(timeout, delay);
 	if (deck.next)
 		timeout = MIN(timeout, deck.next - now);
 	return MAX(0, timeout);

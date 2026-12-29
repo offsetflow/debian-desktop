@@ -21,10 +21,9 @@ class ListsTest(unittest.TestCase):
         self.gio.SubprocessFlags = SimpleNamespace(STDOUT_SILENCE=1, STDERR_SILENCE=2)
         self.tools = {'st', 'nmtui', 'bluetoothctl'}
         self.history = Mock()
-        module = {'History': self.history, 'relative_time': lambda t: '刚刚'}
         for name, value in [('run', self.run), ('Gio', self.gio), ('GLib', self.glib),
                             ('which', self.tools.__contains__),
-                            ('history_module', lambda: module),
+                            ('History', self.history), ('relative_time', lambda t: '刚刚'),
                             ('background', lambda work, done: self.jobs.append(lambda: done(work())))]:
             stub = patch.object(hub, name, value)
             stub.start()
@@ -105,22 +104,18 @@ class ListsTest(unittest.TestCase):
         self.lists.activate(1)
         self.lists.remove(-1)
         store = self.history.return_value
-        store.request.assert_not_called()
+        store.remove.assert_not_called()
         self.lists.remove(1)
-        store.request.assert_called_once_with('history-rm', 25)
+        store.remove.assert_called_once_with(25)
         self.lists.hide()
-        store.cancel.cancel.assert_called_once()
+        store.close.assert_called_once()
         self.lists.notes(notes, '')
         self.assertFalse(self.lists.items)
 
     def test_visible_history_refreshes_only_changed_rows_and_stops_on_hide(self):
         self.lists.show('notes')
-        self.glib.timeout_add_seconds.assert_called_once_with(2, self.lists.refresh_history)
-        callback = self.glib.timeout_add_seconds.call_args.args[1]
         self.lists.notes([], '')
         self.lists.changed.reset_mock()
-        self.assertTrue(callback())
-        self.history.return_value.request.assert_called_once_with()
         self.lists.notes([], '')
         self.lists.changed.assert_not_called()
         new = SimpleNamespace(summary='Update', body='Done', appname='Mail',
@@ -129,9 +124,8 @@ class ListsTest(unittest.TestCase):
         self.lists.notes([new], '')
         self.lists.changed.assert_called_once_with()
         self.lists.show('search')
-        self.glib.source_remove.assert_called_once_with(self.glib.timeout_add_seconds.return_value)
-        self.assertFalse(callback())
-        self.history.return_value.request.assert_called_once_with()
+        self.history.return_value.close.assert_called_once_with()
+        self.glib.timeout_add_seconds.assert_not_called()
 
     def test_wifi_read_then_connect_only_by_saved_uuid(self):
         uuid = '12345678-1111-2222-3333-000000000000'

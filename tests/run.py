@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,8 @@ def cases(suite):
         yield 'spectrum', ['dbus-run-session', '--', '/usr/bin/python3', '-B',
                            ROOT/'tests/desktop/spectrum.py']
     else:
-        names = os.environ.get('DESKTOP_TESTS', '').split() or DEFAULT
+        names = (DEFAULT + sorted(DESKTOP - set(DEFAULT)) if suite == 'desktop-all'
+                 else os.environ.get('DESKTOP_TESTS', '').split() or DEFAULT)
         unknown = set(names) - DESKTOP
         if unknown:
             sys.exit('未知桌面场景 ' + ', '.join(sorted(unknown)))
@@ -35,19 +37,33 @@ def cases(suite):
             yield name, [ROOT/'tests/desktop/run.sh', name]
 
 
-def run(command, log):
+def run(command, log, *, extra=None):
     with tempfile.TemporaryDirectory(prefix='desktop-test-') as home, log.open('wb') as stream:
         env = {**os.environ, 'HOME': home, 'USER': USER, 'LOGNAME': USER,
                'PYTHONDONTWRITEBYTECODE': '1',
                'LC_ALL': 'C.UTF-8', 'GSETTINGS_BACKEND': 'memory'}
         for key in ('DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
                     'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME',
-                    'XDG_RUNTIME_DIR', 'LAB_DISPLAY', 'LAB_OUTPUT', 'MAKEFLAGS', 'MAKELEVEL',
+                    'XDG_RUNTIME_DIR', 'LAB_DISPLAY', 'LAB_OUTPUT', 'LAB_FAILURE_DIR',
+                    'LAB_BENCHMARK_FILE', 'MAKEFLAGS', 'MAKELEVEL',
                     'DEBIAN_DESKTOP_ROOT', 'DEBIAN_DESKTOP_PREFIX',
                     'PYTHONPATH', 'PYTHONHOME', 'MFLAGS', 'PYTHONOPTIMIZE'):
             env.pop(key, None)
-        return subprocess.run(['timeout', '--kill-after=5s', '180s', *command], env=env, cwd=ROOT,
-                              stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT).returncode
+        evidence = Path(home)/'evidence'
+        if command[0] == ROOT/'tests/desktop/run.sh':
+            env['LAB_FAILURE_DIR'] = str(evidence)
+        env.update(extra or {})
+        result = subprocess.run(['timeout', '--kill-after=5s', '180s', *command], env=env, cwd=ROOT,
+                                stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode and evidence.is_dir():
+            folder = REPORTS/'failures'
+            folder.mkdir(exist_ok=True)
+            dest = Path(tempfile.mkdtemp(prefix=log.stem+'-', dir=folder))
+            for file in evidence.iterdir():
+                if not file.is_symlink() and file.is_file() and file.suffix in ('.png', '.log'):
+                    shutil.copyfile(file, dest/file.name)
+            print('隔离桌面故障记录', dest)
+        return result.returncode
 
 
 def main(suite):
@@ -78,6 +94,6 @@ def main(suite):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] not in (['unit'], ['desktop']):
-        sys.exit('usage: run.py unit|desktop')
+    if sys.argv[1:] not in (['unit'], ['desktop'], ['desktop-all']):
+        sys.exit('usage: run.py unit|desktop|desktop-all')
     sys.exit(main(sys.argv[1]))

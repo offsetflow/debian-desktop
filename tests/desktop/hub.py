@@ -21,6 +21,7 @@ for command in ('nmcli', 'bluetoothctl', 'pamixer', 'systemd-inhibit'):
 sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
 from cover import landscape
 from hub import Hub
+from hub_input import Wheel
 import hub_view as view
 import hub_wall_view as film
 from gi.repository import GdkPixbuf
@@ -116,7 +117,7 @@ def dunst(*args):
 def smooth_scroll():
     # A trackpad gesture supplies fractions, not one full notch per event.
     changes = []
-    control = SimpleNamespace(page='home', target=lambda _: 'audio', wheel=(None, 0, 0),
+    control = SimpleNamespace(page='home', target=lambda _: 'audio', wheel=Wheel(),
                               controls=SimpleNamespace(adjust_audio=changes.append))
     def scroll(dx, dy):
         Hub.scroll(control, None, SimpleNamespace(direction=Gdk.ScrollDirection.SMOOTH,
@@ -192,7 +193,8 @@ def check_gallery():
 def check_redraw(scale):
     # Compare actual invalidations with a full paint at a fixed animation time.
     panel = Hub(SimpleNamespace(lib=SimpleNamespace(panel_shortcut=lambda _: True)))
-    panel.page, panel.cards, panel.opening = 'home', view.HOME, False
+    panel.page = 'home'
+    panel.timeline.show(view.HOME, 0, animate=False)
     panel.screen_label, panel.hover, panel.scale = 'Test', 'audio', scale
     panel.shaped = view.FRAME, True, scale
     w, h = round(view.WIDTH*scale), round(view.HEIGHT*scale)
