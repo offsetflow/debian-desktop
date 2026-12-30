@@ -12,9 +12,10 @@ assert str(home).startswith('/tmp/lumen-desktop.')
 fifo = home/'stereo.monitor'
 assert fifo.is_fifo()
 fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-# st obtains HOME from the passwd database. Reapply the disposable path in the child.
-app = subprocess.Popen(['st', '-e', 'env', f'HOME={home}', 'sh', '-c',
-                        'cava-music && touch "$HOME/exited"; exec sleep 30'])
+# st resets HOME from passwd. CAVA 0.10.4 checks LANG even when LC_ALL is
+# set, otherwise it tries en_US.utf8, which is absent in Debian slim.
+app = subprocess.Popen(['st', '-e', 'env', f'HOME={home}', 'LANG=C.UTF-8', 'LC_ALL=C.UTF-8',
+                        'sh', '-c', 'cava-music && touch "$HOME/exited"; exec sleep 30'])
 try:
     until(lambda: windows('st'))
     terminal = windows('st')[0][0]
