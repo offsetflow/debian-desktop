@@ -32,12 +32,27 @@ try:
         except BlockingIOError:
             pass
         time.sleep(.010)
-    for _ in range(155):
+    # Fullscreen can precede the first spectrum frame on a busy runner.
+    # Keep feeding the FIFO between samples, including during startup.
+    start = time.monotonic()
+    timeout = 6
+    next_sample = start + 1.55
+    peak = 0
+    while time.monotonic() - start < timeout:
         write_audio()
-    assert fullscreen()
-    img = shot('cava')
-    pixels = img.get_pixels()
-    assert sum(b > 180 for b in pixels[2::img.get_n_channels()]) > 300
+        if time.monotonic() < next_sample:
+            continue
+        assert fullscreen()
+        img = shot('cava')
+        pixels = img.get_pixels()
+        bright = sum(b > 180 for b in pixels[2::img.get_n_channels()])
+        if bright > 300:
+            break
+        peak = max(peak, bright)
+        next_sample = time.monotonic() + .20
+    else:
+        raise AssertionError(
+            f'CAVA spectrum not visible in {timeout}s: peak {peak} pixels with blue > 180, expected > 300')
     combo('q')
     for _ in range(120):
         if (home/'exited').exists():
