@@ -1,4 +1,5 @@
 """Coordinate the dashboard window, pages, device controls and redraws."""
+from datetime import datetime
 import math
 import os
 import time
@@ -37,10 +38,10 @@ class Hub(Surface):
         self.layers, self.dirty = {}, set()
         self.note_id = None
         self.wheel = Wheel()
-        self.shaped = self.tick = self.timer = self.minute = self.seat = None
+        self.shaped = self.tick = self.timer = self.clock_timer = self.seat = None
         self.pending_click = None
         self.cursor = self.first = 0
-        self.clock_minute = None
+        self.clock_time = datetime.now()
         self.action_ready = 0
         self.keyboard = Keyboard(self, panel.lib.panel_shortcut)
         self.add_events(Gdk.EventMask.KEY_PRESS_MASK | Gdk.EventMask.KEY_RELEASE_MASK |
@@ -151,9 +152,8 @@ class Hub(Surface):
         self.lists.hide()
         if self.tick:
             self.remove_tick_callback(self.tick)
-        if self.minute:
-            GLib.source_remove(self.minute)
-        self.tick = self.minute = None
+        self.tick = None
+        self.stop_clock()
         self.clear_toast()
         self.timeline = HubMotion()
         self.layers.clear()
@@ -206,9 +206,7 @@ class Hub(Surface):
             self.walls.show(True, index)
         if page == 'search':
             self.keyboard.focus(self.get_window(), self.scale)
-        if self.minute:
-            GLib.source_remove(self.minute)
-            self.minute = None
+        self.stop_clock()
         if 'clock' in self.cards:
             self.update_clock()
         self.action_ready = time.monotonic() + .18
@@ -231,16 +229,29 @@ class Hub(Surface):
         boxes = [self.cards[key] for key in visible]
         if hint:
             boxes.append(view.HINT)
-        for x, y, w, h in boxes:
-            self.queue_draw_area(math.floor(x*self.scale)-2, math.floor(y*self.scale)-2,
-                                 math.ceil(w*self.scale)+5, math.ceil(h*self.scale)+5)
+        for box in boxes:
+            self.redraw_box(box)
+
+    def redraw_box(self, box):
+        x, y, w, h = box
+        self.queue_draw_area(math.floor(x*self.scale)-2, math.floor(y*self.scale)-2,
+                             math.ceil(w*self.scale)+5, math.ceil(h*self.scale)+5)
+
+    def stop_clock(self):
+        if self.clock_timer:
+            GLib.source_remove(self.clock_timer)
+            self.clock_timer = None
 
     def update_clock(self):
-        now = time.time()
-        self.minute = GLib.timeout_add(int((60-now%60)*1000)+50, self.update_clock)
-        if 'clock' not in self.layers or self.clock_minute != int(now//60):
-            self.clock_minute = int(now//60)
+        # Sample wall time once for both the face and the hands. Align each
+        # one-shot timeout to the next second so late callbacks never accumulate.
+        previous = self.clock_time
+        self.clock_time = now = datetime.now()
+        self.clock_timer = GLib.timeout_add(1000 - now.microsecond//1000, self.update_clock)
+        if 'clock' not in self.layers or now.timetuple()[:5] != previous.timetuple()[:5]:
             self.redraw('clock')
+        elif not self.timeline.moving_page:
+            self.redraw_box(self.cards['clock'])
         return False
 
     def radio_state(self, kind):

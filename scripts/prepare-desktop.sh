@@ -63,6 +63,8 @@ desktop_runtime=(
     # i3lock-color 二进制负责。
     i3lock
     xss-lock
+    # 控制中心按 X11 连接临时暂停屏保和显示器节能计时。
+    libxss1
     nsxiv
     thunar
     gvfs
@@ -206,6 +208,8 @@ case "${1:-}" in
                 "${build_tools[@]}" "${fonts[@]}" "${suckless_headers[@]}"
                 "${fcitx_headers[@]}" "${picom_headers[@]}" "${i3lock_color_headers[@]}"
                 libgl1-mesa-dri libglx-mesa0 polybar dunst pamixer libpulse-mainloop-glib0 fcitx5-modules
+                # 在隔离的 X11 会话中检查保持唤醒和屏保恢复。
+                libxss1
                 xdg-desktop-portal-gtk adwaita-icon-theme feh
                 # 检查拖动换区时无关窗口缩略图是否收到重绘事件。
                 libxdamage1

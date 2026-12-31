@@ -1,5 +1,4 @@
 """Single translucent pane, with independently animated content layers."""
-import datetime
 from functools import lru_cache
 import math
 
@@ -149,31 +148,62 @@ def line_icon(cr, name, x, y, size, color):
     cr.restore()
 
 
-def clock(cr, w):
-    now = datetime.datetime.now()
-    cr.scale(w/180, w/180)
-    cr.translate(90, 90)
-    cr.save()
+def clock_origin(cr, w):
+    # Reserve one line below the dial so the hands never cover the date.
+    cr.scale(w/202, w/202)
+    cr.translate(101, 89)
     cr.set_line_cap(cairo.LINE_CAP_ROUND)
+
+
+def clock(cr, w, now):
+    clock_origin(cr, w)
+    cr.save()
     for i in range(60):
-        major, current = i % 5 == 0, i == now.minute
-        if current:
-            for width, opacity in [(10, .08), (6, .19)]:
-                cr.set_source_rgba(*ACCENT[:3], opacity)
-                cr.set_line_width(width)
-                cr.move_to(0, -86)
-                cr.line_to(0, -75)
-                cr.stroke()
-        cr.set_source_rgba(*(ACCENT if current else SOFT[:3]+(.86 if major else .45,)))
-        cr.set_line_width(3.8 if current else 2 if major else 1.35)
+        major = i % 5 == 0
+        cr.set_source_rgba(*SOFT[:3], .94 if major else .48)
+        cr.set_line_width(2.4 if major else 1.35)
         cr.move_to(0, -86)
-        cr.line_to(0, -75 if current else -76 if major else -81)
+        cr.line_to(0, -77 if major else -82)
         cr.stroke()
         cr.rotate(math.tau/60)
     cr.restore()
-    text(cr, '周'+'一二三四五六日'[now.weekday()], 0, -37, 14, SOFT, align='center')
-    text(cr, now.strftime('%H:%M'), 0, 0, 40, TEXT, align='center', font='Comfortaa', bold=True)
-    text(cr, f'{now.month} 月 {now.day} 日', 0, 37, 14, SOFT, align='center')
+    for i in range(12):
+        angle = math.tau*i/12
+        text(cr, str(i or 12), 65*math.sin(angle), -65*math.cos(angle), 15, TEXT,
+             align='center', font='Comfortaa', bold=True)
+    day = '周'+'一二三四五六日'[now.weekday()]
+    text(cr, now.strftime('%H:%M'), -55, 104, 15, TEXT, align='center', font='Comfortaa', bold=True)
+    text(cr, f'{day}  {now.month} 月 {now.day} 日', 29, 103, 13, SOFT, align='center')
+
+
+def hand_angles(now):
+    """Clockwise radians from twelve, including elapsed minutes and seconds."""
+    minutes = now.minute + now.second/60
+    hours = now.hour % 12 + minutes/60
+    return math.tau*hours/12, math.tau*minutes/60, math.tau*now.second/60
+
+
+def hands(cr, w, now, opacity):
+    clock_origin(cr, w)
+    hour, minute, second = hand_angles(now)
+    for angle, length, tail, width, color in ((hour, 40, 0, 5.4, TEXT),
+                                              (minute, 54, 0, 3.4, TEXT),
+                                              (second, 81, 15, 1.6, ACCENT)):
+        cr.save()
+        cr.rotate(angle)
+        cr.move_to(0, tail)
+        cr.line_to(0, -length)
+        cr.set_line_width(width+1.6)
+        cr.set_source_rgba(*INK[:3], .62*opacity)
+        cr.stroke_preserve()
+        cr.set_line_width(width)
+        cr.set_source_rgba(*color[:3], opacity)
+        cr.stroke()
+        cr.restore()
+    for radius, color in ((3.8, ACCENT), (1.5, INK)):
+        cr.arc(0, 0, radius, 0, math.tau)
+        cr.set_source_rgba(*color[:3], opacity)
+        cr.fill()
 
 
 def meter(cr, key, values, level, w, h):
@@ -225,7 +255,7 @@ def results(cr, hub, w, h):
 def content(cr, hub, key, w, h):
     values, walls = hub.controls.values, hub.walls
     if key == 'clock':
-        clock(cr, w)
+        clock(cr, w, hub.clock_time)
     elif key in METERS:
         meter(cr, key, values, hub.level(key), w, h)
     elif key == 'actions':
@@ -388,7 +418,11 @@ def paint(cr, hub, cards, opening):
         cr.translate(dst.x, dst.y)
         cr.scale(dst.w/w, dst.h/h)
         cr.set_source_surface(image)
+        if key == 'clock' and dst.w < w:
+            cr.get_source().set_filter(cairo.FILTER_BILINEAR)
         cr.paint_with_alpha(opacity)
+        if key == 'clock':
+            hands(cr, w, hub.clock_time, opacity)
         cr.restore()
     hint_box = HINT
     if hint and cr.clip_extents()[3] >= hint_box.y-1:

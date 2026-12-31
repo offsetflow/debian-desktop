@@ -1,5 +1,7 @@
 """Control centre integration on private Xvfb, device fixtures and Dunst."""
 import ctypes as ct
+from datetime import datetime
+import math
 import os
 from pathlib import Path
 import shutil
@@ -114,6 +116,38 @@ def dunst(*args):
     return subprocess.check_output(['dunstctl', *args], text=True).strip()
 
 
+def check_awake():
+    # Exercise the actual X server timeout on our private Xvfb. Only logind
+    # is stubbed here. The panel must leave the configured timeout intact.
+    class Info(ct.Structure):
+        _fields_ = [('window', ct.c_ulong), ('state', ct.c_int), ('kind', ct.c_int),
+                    ('until', ct.c_ulong), ('idle', ct.c_ulong), ('mask', ct.c_ulong)]
+
+    xss = ct.CDLL('libXss.so.1')
+    info = Info()
+
+    def query():
+        assert xss.XScreenSaverQueryInfo(d, root.get_xid(), ct.byref(info))
+        return info
+
+    original = [ct.c_int() for _ in range(4)]
+    lib.XGetScreenSaver(d, *(ct.byref(n) for n in original))
+    try:
+        lib.XSetScreenSaver(d, 1, 7, 1, 1)
+        tap(426, 191)
+        until(lambda: value('hub-awake') == 'on')
+        until(lambda: query().idle >= 1300, 4)
+        assert info.state == 0, 'screensaver activated while keeping awake'
+        tap(426, 191)
+        until(lambda: value('hub-awake') == 'off')
+        until(lambda: query().state == 1, 4)
+    finally:
+        lib.XSetScreenSaver(d, *original)
+        lib.XResetScreenSaver(d)
+        wait()
+    print('PASS: keeping awake suspends and restores X11 idle blanking', flush=True)
+
+
 def smooth_scroll():
     # A trackpad gesture supplies fractions, not one full notch per event.
     changes = []
@@ -194,6 +228,7 @@ def check_redraw(scale):
     # Compare actual invalidations with a full paint at a fixed animation time.
     panel = Hub(SimpleNamespace(lib=SimpleNamespace(panel_shortcut=lambda _: True)))
     panel.page = 'home'
+    panel.clock_time = datetime(2026, 12, 31, 23, 59, 58)
     panel.timeline.show(view.HOME, 0, animate=False)
     panel.screen_label, panel.hover, panel.scale = 'Test', 'audio', scale
     panel.shaped = view.FRAME, True, scale
@@ -230,6 +265,22 @@ def check_redraw(scale):
         assert not panel.frame()
         panel.paint(None, cairo.Context(image))
         regions.clear()
+        with patch('hub.datetime') as clock, patch('hub.GLib') as loop:
+            before = bytes(image.get_data())
+            clock.now.return_value = datetime(2026, 12, 31, 23, 59, 59, 250000)
+            assert not panel.update_clock()
+            loop.timeout_add.assert_called_once_with(750, panel.update_clock)
+            compare()  # only the hands move, keeping every cached layer
+            assert before != bytes(image.get_data())
+            clock.now.return_value = datetime(2027, 1, 1)
+            assert not panel.update_clock()
+            with patch.object(view, 'text', wraps=view.text) as draw:
+                compare('clock')
+                labels = [call.args[1] for call in draw.call_args_list]
+                assert '00:00' in labels and '周五  1 月 1 日' in labels
+            panel.stop_clock()
+            loop.source_remove.assert_called_once_with(loop.timeout_add.return_value)
+            assert panel.clock_timer is None
         panel.controls.values['audio'] = 70
         panel.controls_changed()
         now.return_value = 11.08
@@ -261,8 +312,13 @@ def check_redraw(scale):
     panel.close()
 
 
+assert view.hand_angles(datetime(2027, 1, 1, 12)) == (0, 0, 0)
+angles = view.hand_angles(datetime(2027, 1, 1, 15, 30, 15))
+for angle, degrees in zip(angles, (105.125, 181.5, 90)):
+    assert math.isclose(math.degrees(angle), degrees)
 for scale in (1.25, 2.25):
     check_redraw(scale)
+print('PASS: three hands, second-only updates and midnight rollover at both scales')
 print('PASS: both scales match full paints, including the last meter frame and hover hints')
 smooth_scroll()
 check_gallery()
@@ -329,9 +385,7 @@ for x, file, off, on in [(326, 'hub-wifi', 'disabled', 'enabled'),
 for paused in ('true', 'false'):
     tap(326, 191)
     until(lambda: dunst('is-paused') == paused)
-for state in ('on', 'off'):
-    tap(426, 191)
-    until(lambda: value('hub-awake') == state)
+check_awake()
 print('PASS: explicit level and device controls, private Dunst, no duplicate OSD', flush=True)
 
 for x, name, command in [(326, 'wifi', 'connection show'), (426, 'bluetooth', 'devices Paired')]:

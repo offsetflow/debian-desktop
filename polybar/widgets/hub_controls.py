@@ -1,4 +1,5 @@
 """Read on open, write only on interaction. No polling or secondary OSD."""
+import ctypes as ct
 import os
 from pathlib import Path
 import re
@@ -99,6 +100,27 @@ def background(fn):
     threading.Thread(target=fn, daemon=True, name='hub-control').start()
 
 
+def suspend_screensaver():
+    """Pause Xorg's screensaver and DPMS timers for one X11 connection."""
+    x11 = ct.CDLL('libX11.so.6')
+    xss = ct.CDLL('libXss.so.1')
+    x11.XOpenDisplay.restype = ct.c_void_p
+    xss.XScreenSaverSuspend.restype = None
+    display = ct.c_void_p(x11.XOpenDisplay(None))
+    if not display:
+        raise OSError('Cannot connect to X11')
+    major, minor = ct.c_int(), ct.c_int()
+    if (not xss.XScreenSaverQueryVersion(display, ct.byref(major), ct.byref(minor))
+            or (major.value, minor.value) < (1, 1)):
+        x11.XCloseDisplay(display)
+        raise OSError('MIT-SCREEN-SAVER 1.1 required')
+    xss.XScreenSaverSuspend(display, True)
+    x11.XSync(display, False)
+    # Disconnecting releases only our suspension, even if the panel crashes.
+    # Leave the user's timeouts and other applications' inhibitors intact.
+    return lambda: x11.XCloseDisplay(display)
+
+
 class Controls:
     def __init__(self, changed, notify):
         self.changed, self.notify = changed, notify
@@ -106,6 +128,7 @@ class Controls:
         self.audio_delta = 0
         self.audio_dirty = False
         self.monitor = self.inhibitor = None
+        self.resume_screensaver = None
         self.closed = False
         self.values = dict.fromkeys(LABELS)
         self.values.update(muted=False, awake=False)
@@ -266,16 +289,18 @@ class Controls:
         if self.inhibitor:
             self.release()
         else:
-            # The pipe reaches EOF even if the panel crashes. Inhibit only
-            # logind's idle action, never manual suspend, lid switches or locking.
+            # Inhibit only logind's idle action. Manual suspend, lock shortcuts
+            # and lid switches retain their normal behaviour.
             flags = Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
             try:
+                self.resume_screensaver = suspend_screensaver()
                 self.inhibitor = Gio.Subprocess.new(
                     ['systemd-inhibit', '--what=idle', '--mode=block', '--who=Lumen',
                      '--why=保持唤醒', '/bin/cat'], flags)
                 self.inhibitor.wait_async(None, self.exited)
                 self.values['awake'] = True
-            except GLib.Error:
+            except (OSError, AttributeError, GLib.Error):
+                self.release()
                 self.notify('无法保持唤醒')
         self.changed()
 
@@ -288,6 +313,9 @@ class Controls:
                 self.changed()
 
     def release(self):
+        if self.resume_screensaver:
+            self.resume_screensaver()
+            self.resume_screensaver = None
         if self.inhibitor:
             self.inhibitor.get_stdin_pipe().close(None)
             self.inhibitor = None

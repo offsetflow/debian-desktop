@@ -21,7 +21,7 @@ class ControlsTest(unittest.TestCase):
         self.refresh = Mock()
         for name, value in [('run', self.run_fake), ('refresh_bar', self.refresh),
                             ('background', self.enqueue),
-                            ('GLib', Mock(idle_add=self.enqueue,
+                            ('GLib', Mock(Error=RuntimeError, idle_add=self.enqueue,
                                           timeout_add=lambda ms, *a: self.enqueue(*a)))]:
             stub = patch.object(hub, name, value)
             stub.start()
@@ -297,17 +297,54 @@ class ControlsTest(unittest.TestCase):
 
     def test_inhibitor_lasts_until_toggle_or_exit(self):
         self.opened()
-        with patch.object(hub, 'Gio') as gio:
+        with patch.object(hub, 'Gio') as gio, patch.object(hub, 'suspend_screensaver') as suspend:
             proc = gio.Subprocess.new.return_value
             pipe = proc.get_stdin_pipe.return_value
             self.controls.toggle('awake')
             self.controls.hide()
             self.assertTrue(self.controls.values['awake'])
             self.assertIn('--what=idle', gio.Subprocess.new.call_args.args[0])
+            suspend.assert_called_once_with()
+            suspend.return_value.assert_not_called()
             pipe.close.assert_not_called()
             self.controls.close()
+            suspend.return_value.assert_called_once_with()
             pipe.close.assert_called_once()
             self.assertFalse(self.controls.values['awake'])
+
+    def test_reenable_ignores_exit_of_previous_inhibitor(self):
+        self.opened()
+        c = self.controls
+        old, new, resume_old, resume_new = Mock(), Mock(), Mock(), Mock()
+        with patch.object(hub, 'Gio') as gio, patch.object(
+                hub, 'suspend_screensaver', side_effect=[resume_old, resume_new]):
+            gio.Subprocess.new.side_effect = [old, new]
+            c.toggle('awake')
+            c.toggle('awake')
+            resume_old.assert_called_once_with()
+            self.assertFalse(c.values['awake'])
+            c.toggle('awake')
+            c.exited(old, None)
+            self.assertTrue(c.values['awake'])
+            resume_new.assert_not_called()
+            c.exited(new, None)
+            resume_new.assert_called_once_with()
+            self.assertFalse(c.values['awake'])
+            self.assertEqual(self.messages, ['无法保持唤醒'])
+
+    def test_awake_rolls_back_if_either_inhibitor_fails(self):
+        self.opened()
+        with patch.object(hub, 'Gio') as gio, patch.object(hub, 'suspend_screensaver') as suspend:
+            suspend.side_effect = OSError()
+            self.controls.toggle('awake')
+            gio.Subprocess.new.assert_not_called()
+            self.assertFalse(self.controls.values['awake'])
+            suspend.side_effect = None
+            gio.Subprocess.new.side_effect = hub.GLib.Error()
+            self.controls.toggle('awake')
+            suspend.return_value.assert_called_once_with()
+            self.assertFalse(self.controls.values['awake'])
+            self.assertEqual(self.messages, ['无法保持唤醒'] * 2)
 
     def test_close_cancels_queued_write(self):
         self.opened()

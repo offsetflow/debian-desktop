@@ -50,6 +50,7 @@ for mode in --test-packages --ci-packages; do
     fi
 done
 grep -Fxq polybar "$tmp_dir/--ci-packages"
+grep -Fxq libxss1 "$tmp_dir/--ci-packages"
 test -z "$(LC_ALL=C comm -23 "$tmp_dir/--test-packages" "$tmp_dir/--ci-packages")"
 
 PATH="$stub_dir:$PATH" COMMAND_LOG="$command_log" \
@@ -107,6 +108,7 @@ for package_name in \
     libxcb-randr0-dev \
     i3lock \
     xss-lock \
+    libxss1 \
     nsxiv \
     thunar \
     gvfs \
