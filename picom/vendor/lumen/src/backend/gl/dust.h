@@ -149,6 +149,10 @@ static inline int gl_dust_build(struct gl_dust_mesh *mesh, const struct backend_
 		mesh->seed = dust->seed;
 		mesh->size = dust->size;
 	}
+	// At 1:1 the stationary cells have the same UV mapping and shade.
+	// Submit each contiguous run once, without changing particle timing or
+	// moving any geometry across a flying cell or a clipping boundary.
+	bool batch = vec2_eq(scale, SCALE_IDENTITY);
 	size_t slot = 0, visible = 0;
 	for (int i = 0; i < nrects; i++) {
 		pixman_box32_t r = rects[i];
@@ -156,6 +160,7 @@ static inline int gl_dust_build(struct gl_dust_mesh *mesh, const struct backend_
 			int gy = gl_next_grid_line(y, dust->origin.y, cell);
 			int y2 = gy < r.y2 ? gy : r.y2;
 			int row = (gy - dust->origin.y) / cell - 1;
+			int start = r.x1;
 			for (int x = r.x1; x < r.x2;) {
 				int gx = gl_next_grid_line(x, dust->origin.x, cell);
 				int x2 = gx < r.x2 ? gx : r.x2;
@@ -166,12 +171,26 @@ static inline int gl_dust_build(struct gl_dust_mesh *mesh, const struct backend_
 				}
 				slot++;
 				double f = (dust->progress - p->start) / p->life;
+				if (batch && f <= 0) {
+					x = x2;
+					continue;
+				}
+				if (start < x) {
+					dust_quad(mesh->vertices + 20 * visible++, NULL, 0,
+					          (pixman_box32_t){start, y, x, y2}, origin, scale,
+					          flip_source, flip_target);
+				}
 				if (f < 1) {
 					dust_quad(mesh->vertices + 20 * visible++, p, f,
 					          (pixman_box32_t){x, y, x2, y2}, origin, scale,
 					          flip_source, flip_target);
 				}
-				x = x2;
+				start = x = x2;
+			}
+			if (start < r.x2) {
+				dust_quad(mesh->vertices + 20 * visible++, NULL, 0,
+				          (pixman_box32_t){start, y, r.x2, y2}, origin, scale,
+				          flip_source, flip_target);
 			}
 			y = y2;
 		}

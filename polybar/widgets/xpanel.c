@@ -16,13 +16,14 @@ static uint32_t registered;
 
 enum { CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME, MUSIC,
        READY, CLIENT_INFO, SWAP, FLOAT_BARS, WM_PID, HUB, ACTIVE, MOTION,
-       WALLPAPER, ACCENT, NUMBER };
+       WALLPAPER, ACCENT, AWAKE, NUMBER };
 static const char *const props[NUMBER] = {
     "_NET_CLIENT_LIST", "_NET_CURRENT_DESKTOP", "_NET_DESKTOP_VIEWPORT",
     "_NET_DESKTOP_NAMES", "WM_CLASS", "_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME",
     "_DWM_LUMEN_MUSIC", "_DWM_LUMEN_DETAILS", DWM_CLIENT_INFO, DWM_SWAP,
     DWM_FLOAT_BARS, "_NET_WM_PID", "_DWM_LUMEN_HUB",
-    "_NET_ACTIVE_WINDOW", "_DWM_LUMEN_V1", "_XROOTPMAP_ID", "_DWM_LUMEN_ACCENT"
+    "_NET_ACTIVE_WINDOW", "_DWM_LUMEN_V1", "_XROOTPMAP_ID", "_DWM_LUMEN_ACCENT",
+    "_DWM_LUMEN_KEEP_AWAKE"
 };
 static xcb_atom_t atoms[NUMBER];
 
@@ -93,6 +94,17 @@ int panel_grab(void) {
 void panel_ready(uint32_t pid) {
     registered = pid;
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, bar, atoms[READY], XCB_ATOM_CARDINAL, 32, 1, &pid);
+    xcb_flush(c);
+}
+
+/* The WM check window survives bar replacements, but not a new dwm login. */
+void panel_keep_awake(uint32_t check, int enabled) {
+    uint32_t value = 1;
+    if (enabled)
+        xcb_change_property(c, XCB_PROP_MODE_REPLACE, check, atoms[AWAKE],
+                            XCB_ATOM_CARDINAL, 32, 1, &value);
+    else
+        xcb_delete_property(c, check, atoms[AWAKE]);
     xcb_flush(c);
 }
 

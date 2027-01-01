@@ -2,12 +2,90 @@
 import os
 import subprocess
 from pathlib import Path
-from input import (Gdk, active, check_focus_border, click, mod, prop, root,
+from input import (Gdk, active, c, check_focus_border, click, d, lib, mod, prop, root,
                    shot, until, wait, windows)
 
 
 def rgb(x, y):
     return tuple(Gdk.pixbuf_get_from_window(root,x,y,1,1).get_pixels()[:3])
+
+
+def check_chatgpt_glass():
+    # The previous check leaves dwm in floating mode. Stack two opaque RGB
+    # clients at the same position, with no application or account required.
+    def client(cls):
+        lib.XCreateSimpleWindow.restype = c.c_ulong
+        win = lib.XCreateSimpleWindow(d, lib.XDefaultRootWindow(d), 320, 200,
+                                      640, 400, 0, 0, 0x181818)
+        pair = b'glow\0' + cls + b'\0'
+        lib.XStoreName(d, win, cls)
+        lib.XChangeProperty(d, win, lib.XInternAtom(d, b'WM_CLASS', 0),
+                            lib.XInternAtom(d, b'STRING', 0), 8, 0, pair, len(pair))
+        lib.XMapWindow(d, win)
+        wait()
+        until(lambda: active() == hex(win), 4)
+        wait(.45)
+        return win
+
+    def fill(win, x, y, width, height, color):
+        lib.XSetWindowBackground(d, win, color)
+        lib.XClearArea(d, win, x, y, width, height, 0)
+
+    def solid(x, y, expected):
+        pixel = rgb(x, y)
+        assert max(abs(a-b) for a, b in zip(pixel, expected)) <= 2, (pixel, expected)
+
+    back = client(b'GlassControl')
+    solid(480, 300, (24, 24, 24))
+    fill(back, 0, 0, 320, 400, 0xff0000)
+    fill(back, 320, 0, 320, 400, 0x0000ff)
+    front = client(b'ChatGPT')
+    colors = (0xd1d1d1, 0x18c870, 0x363636)
+    for i, color in enumerate(colors):
+        fill(front, 120+i*160, 260, 80, 80, color)
+    wait()
+    until(lambda: min(rgb(480, 500)) > 200, 4)
+    # Only a blurred backdrop mixes red and blue at the sharp boundary.
+    left, middle, right = (rgb(x, 300) for x in (480, 643, 800))
+    assert 60 <= left[0] <= 90 and left[2] < 25, left
+    assert 60 <= right[2] <= 90 and right[0] < 25, right
+    assert min(middle[0], middle[2]) > 30 and middle[1] < 25, middle
+    for i, color in enumerate(colors):
+        solid(480+i*160, 500, color.to_bytes(3, 'big'))
+    lib.XDestroyWindow(d, front)
+    lib.XDestroyWindow(d, back)
+    wait()
+    print('PASS: ChatGPT blurs only the background, preserving text, icons and panels')
+
+    # A bare root pixmap is reusable during expansion. A new wallpaper or a
+    # live window underneath must immediately replace the previous backdrop.
+    mod('3')
+    mod('t')
+    wait(.7)
+    log = Path.home()/'.cache/picom/picom.log'
+    image = Path.home()/'glass.ppm'
+
+    def wallpaper(color):
+        image.write_bytes(b'P6\n2 2\n255\n' + bytes(color)*4)
+        subprocess.run(['feh', '--no-fehbg', '--bg-fill', image], check=True)
+        wait(.2)
+
+    wallpaper((255, 0, 0))
+    glass = client(b'ChatGPT')
+    assert prop(hex(glass), '_DWM_LUMEN_V1').split(' = ')[1].startswith('1,')
+    until(lambda: rgb(480, 300)[0] > 60)
+    before = rgb(480, 300)
+    other = client(b'GlassControl')
+    offset = log.stat().st_size
+    lib.XDestroyWindow(d, other)
+    wait(.75)
+    assert 'Reusing wallpaper blur' in log.read_bytes()[offset:].decode(errors='replace')
+    assert rgb(480, 300) == before
+    wallpaper((0, 0, 255))
+    until(lambda: rgb(480, 300)[2] > 60 and rgb(480, 300)[0] < 25)
+    lib.XDestroyWindow(d, glass)
+    wait()
+    print('PASS: full-tile wallpaper blur reused on close and refreshed on wallpaper change')
 
 
 def check_live_accent(right):
@@ -122,3 +200,4 @@ def check():
 
 if __name__=='__main__':
     check()
+    check_chatgpt_glass()

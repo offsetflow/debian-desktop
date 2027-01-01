@@ -26,6 +26,7 @@ class Reload(unittest.TestCase):
                 ('share/debian-desktop/x11/display-events.py', {'panel'}),
                 ('lib/debian-desktop/desktop-randr', {'panel'}),
                 ('share/debian-desktop/picom/picom.conf', {'lumen'}),
+                ('share/debian-desktop/picom/chatgpt.glsl', {'lumen'}),
                 ('bin/lumen-dwm-compositor', {'lumen'})]:
             new = fixture(**{changed: 'edited'})
             self.assertEqual({g for g in reload.GROUPS if reload.changed(old, new, g)}, expected)

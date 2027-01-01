@@ -11,18 +11,24 @@ static double random_at(uint32_t seed, int x, int y, uint32_t k) {
 	return (h ^ (h >> 16)) / 4294967296.0;
 }
 
-static void check(struct gl_dust_mesh *mesh, struct backend_dust d,
-                  const pixman_box32_t *rects, int count, int src, int dst) {
+static double start_at(double u, double v, double random) {
+	double key = 0.8 * u + 0.2 * v + (random - 0.5) * 0.15;
+	return 0.5 * fmin(1, fmax(0, key));
+}
+
+static void check_scale(struct gl_dust_mesh *mesh, struct backend_dust d,
+                        const pixman_box32_t *rects, int count, int src, int dst, vec2 scale) {
 	ivec2 origin = {.x = d.origin.x - 13, .y = d.origin.y + 7};
-	vec2 scale = {.x = 0.955, .y = 1.25};
+	bool merge = vec2_eq(scale, SCALE_IDENTITY);
 	int n = gl_dust_build(mesh, &d, origin, scale, count, rects, src, dst);
 	assert(n >= 0);
 	int cell = (int)fmax(4, ceil(sqrt((double)d.size.width * d.size.height / 25000)));
-	int i = 0;
+	int i = 0, rows = 0;
 	for (int j = 0; j < count; j++) {
 		pixman_box32_t r = rects[j];
 		margin_t margin = dust_margins(&d, r);
 		for (int y = r.y1; y < r.y2;) {
+			rows++;
 			int gy = (int)floor((double)(y - d.origin.y) / cell);
 			int y2 = (int)fmin(r.y2, d.origin.y + (gy + 1) * cell);
 			for (int x = r.x1; x < r.x2;) {
@@ -34,8 +40,17 @@ static void check(struct gl_dust_mesh *mesh, struct backend_dust d,
 				for (unsigned k = 0; k < 6; k++) {
 					t[k] = random_at(d.seed, gx, gy, k);
 				}
-				double key = 0.8 * u + 0.2 * v + (t[0] - 0.5) * 0.15;
-				double f = (d.progress - 0.5 * fmin(1, fmax(0, key))) / (0.32 + 0.18 * t[1]);
+				double f = (d.progress - start_at(u, v, t[0])) / (0.32 + 0.18 * t[1]);
+				// At unit scale only adjacent unmoved cells share a quad.
+				// Check the full span and its UVs at its original draw position.
+				while (merge && f <= 0 && x2 < r.x2) {
+					gx++;
+					double next_u = ((gx + 0.5) * cell) / d.size.width;
+					if (d.progress > start_at(next_u, v, random_at(d.seed, gx, gy, 0))) {
+						break;
+					}
+					x2 = (int)fmin(r.x2, x2 + cell);
+				}
 				if (f < 1) {
 					assert(i < n);
 					f = fmax(0, f);
@@ -70,6 +85,15 @@ static void check(struct gl_dust_mesh *mesh, struct backend_dust d,
 		}
 	}
 	assert(i == n);
+	if (merge && d.progress == 0) {
+		assert(n == rows);
+	}
+}
+
+static void check(struct gl_dust_mesh *mesh, struct backend_dust d,
+                  const pixman_box32_t *rects, int count, int src, int dst) {
+	check_scale(mesh, d, rects, count, src, dst, (vec2){.x = 0.955, .y = 1.25});
+	check_scale(mesh, d, rects, count, src, dst, SCALE_IDENTITY);
 }
 
 int main(void) {

@@ -379,6 +379,14 @@ static void configure_win(session_t *ps, xcb_configure_notify_event_t *ce) {
 	if (w->state == WSTATE_MAPPED) {
 		add_damage_from_win(ps, w);
 		ps->pending_updates |= changed;
+		const struct dwm_hint *hint = &w->dwm.hint;
+		if (changed && (hint->kind == DWM_TILE || hint->kind == DWM_GRID) &&
+		    !(hint->flags & (DWM_HIDDEN | DWM_QUIET)) && !ce->border_width &&
+		    ce->x == hint->area.origin.x && ce->y == hint->area.origin.y &&
+		    ce->width == hint->area.size.width && ce->height == hint->area.size.height &&
+		    (w->widthb < ce->width || w->heightb < ce->height)) {
+			prepare_tile_restore(ps);
+		}
 	}
 }
 
@@ -506,6 +514,13 @@ static inline void ev_unmap_notify(session_t *ps, xcb_unmap_notify_event_t *ev) 
 	}
 	auto w = wm_ref_deref(cursor);
 	if (w != NULL) {
+		dwm_restore_visibility(ps, w);
+		const struct dwm_hint *hint = &w->dwm.hint;
+		if ((hint->kind == DWM_TILE || hint->kind == DWM_GRID) &&
+		    !(hint->flags & (DWM_HIDDEN | DWM_QUIET)) && w->state == WSTATE_MAPPED &&
+		    w->g.border_width && !w->a.override_redirect) {
+			queue_tile_close(ps);
+		}
 		unmap_win_start(w);
 	} else {
 		ev_client_went_away(ps, cursor);
@@ -787,6 +802,7 @@ static inline void ev_shape_notify(session_t *ps, xcb_shape_notify_event_t *ev) 
 	}
 	w->reg_ignore_valid = false;
 
+	w->rectangular_shape_known = false;
 	win_set_flags(w, WIN_FLAGS_SIZE_STALE);
 	ps->pending_updates = true;
 }
@@ -836,6 +852,21 @@ void ev_handle(session_t *ps, xcb_generic_event_t *ev) {
 		proc(ps->c.dpy, &dummy, (xEvent *)ev);
 		// Restore the sequence number
 		ev->sequence = seq;
+	}
+
+	// Input-only shapes (e.g. click-through focus corners) do not alter
+	// the bounding mask or the pixmap. Keep real geometry notifications
+	// from the parent, not the duplicate or synthetic client replies.
+	if (ps->shape_exists && ev->response_type == ps->shape_event &&
+	    ((xcb_shape_notify_event_t *)ev)->shape_kind == XCB_SHAPE_SK_INPUT) {
+		return;
+	}
+	if (response_type == XCB_CONFIGURE_NOTIFY) {
+		auto ce = (xcb_configure_notify_event_t *)ev;
+		if (ev->response_type != response_type ||
+		    (ce->event == ce->window && ce->window != ps->c.screen_info->root)) {
+			return;
+		}
 	}
 
 	// XXX redraw needs to be more fine grained

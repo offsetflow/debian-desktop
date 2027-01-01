@@ -20,6 +20,21 @@ struct shadow_filter {
 	struct conv *kernel;
 };
 
+struct tile_shadow {
+	ivec2 size;
+	unsigned corner_radius;
+	image_handle image;
+};
+
+enum tile_slot { TILE_FULL, TILE_LEFT, TILE_RIGHT, TILE_SLOTS };
+
+struct wallpaper_blur {
+	image_handle image;
+	struct ibox area;
+	region_t valid;
+	uint64_t generation;
+};
+
 struct renderer {
 	/// Intermediate image to hold what will be presented to the back buffer.
 	image_handle back_image;
@@ -45,12 +60,35 @@ struct renderer {
 	enum backend_image_format format;
 	struct color shadow_color;
 	struct shadow_filter shadows[DWM_SHADOW_COUNT];
+	// One full work area and two columns per DPI class. No client pixels.
+	struct tile_shadow tile_shadows[2 * TILE_SLOTS];
+	// At most one work area, in the same precision as back_image.
+	struct wallpaper_blur wallpaper;
 
 	/// A dynarr of region_t for storing culled masks
 	region_t *culled_masks;
 };
 
+static void release_wallpaper(struct renderer *r, struct backend_base *backend) {
+	if (r->wallpaper.image) {
+		pixman_region32_fini(&r->wallpaper.valid);
+		backend->ops.release_image(backend, r->wallpaper.image);
+		r->wallpaper.image = NULL;
+	}
+}
+
+static void release_tile_images(struct renderer *r, struct backend_base *backend) {
+	release_wallpaper(r, backend);
+	for (size_t i = 0; i < ARR_SIZE(r->tile_shadows); i++) {
+		if (r->tile_shadows[i].image) {
+			backend->ops.release_image(backend, r->tile_shadows[i].image);
+			r->tile_shadows[i].image = NULL;
+		}
+	}
+}
+
 void renderer_free(struct backend_base *backend, struct renderer *r) {
+	release_tile_images(r, backend);
 	if (r->white_image) {
 		backend->ops.release_image(backend, r->white_image);
 	}
@@ -170,6 +208,7 @@ renderer_set_root_size(struct renderer *r, struct backend_base *backend, ivec2 r
 	    r->canvas_size.height == root_size.height) {
 		return true;
 	}
+	release_tile_images(r, backend);
 	if (r->back_image) {
 		backend->ops.release_image(backend, r->back_image);
 	}
@@ -201,9 +240,16 @@ renderer_bind_mask(struct renderer *r, struct backend_base *backend, struct win 
 	ivec2 size = {.width = w->widthb, .height = w->heightb};
 	bool succeeded = false;
 	auto image = backend->ops.new_image(backend, BACKEND_IMAGE_FORMAT_MASK, size);
-	if (!image || !backend->ops.clear(backend, image, (struct color){0, 0, 0, 0})) {
+	// Rounded corners are applied by the shader. A rectangular X window
+	// needs only a solid mask, even when it has a translucent background.
+	struct color fill = {.alpha = w->bounding_shaped ? 0 : 1};
+	if (!image || !backend->ops.clear(backend, image, fill)) {
 		log_error("Failed to create mask image");
 		goto err;
+	}
+	if (!w->bounding_shaped) {
+		w->mask_image = image;
+		return true;
 	}
 
 	auto bound_region_local = win_get_bounding_shape_global_by_val(w);
@@ -228,7 +274,8 @@ err:
 static image_handle
 renderer_shadow_from_mask(struct renderer *r, struct backend_base *backend,
                           const struct shadow_filter *filter,
-                          image_handle mask, unsigned int corner_radius, ivec2 mask_size) {
+                          image_handle mask, unsigned int corner_radius, ivec2 mask_size,
+                          bool rectangular) {
 	image_handle normalized_mask_image = NULL, shadow_image = NULL,
 	             shadow_color_pixel = NULL;
 	bool succeeded = false;
@@ -259,7 +306,7 @@ renderer_shadow_from_mask(struct renderer *r, struct backend_base *backend,
 		struct backend_blit_args args = {
 		    .source_image = r->white_image,
 		    .opacity = 1,
-		    .source_mask = &mask_args,
+		    .source_mask = mask ? &mask_args : NULL,
 		    .target_mask = &target_mask,
 		    .shader = NULL,
 		    .color_inverted = false,
@@ -293,6 +340,17 @@ renderer_shadow_from_mask(struct renderer *r, struct backend_base *backend,
 		pixman_region32_init_rect(&target_mask, 0, 0,
 		                          (unsigned)(mask_size.width + 2 * radius),
 		                          (unsigned)(mask_size.height + 2 * radius));
+		// The filter writes back to the normalized mask. A kernel wholly
+		// inside a solid rectangle leaves it unchanged. Keep a pixel for
+		// antialiasing and let the backend expand the intermediate pass.
+		int inset = radius + (int)corner_radius + 1;
+		if (rectangular && mask_size.width > 2 * inset && mask_size.height > 2 * inset) {
+			scoped_region_t center;
+			pixman_region32_init_rect(&center, radius + inset, radius + inset,
+			                          (unsigned)(mask_size.width - 2 * inset),
+			                          (unsigned)(mask_size.height - 2 * inset));
+			pixman_region32_subtract(&target_mask, &target_mask, &center);
+		}
 		succeeded =
 		    backend->ops.blur(backend, (ivec2){0, 0}, normalized_mask_image, &args);
 		pixman_region32_fini(&target_mask);
@@ -378,18 +436,66 @@ renderer_bind_shadow(struct renderer *r, struct backend_base *backend, struct wi
 		w->shadow_image = backend->ops.bind_pixmap(
 		    backend, shadow, x_get_visual_info(backend->c, visual));
 	} else {
-		if (!w->mask_image && !renderer_bind_mask(r, backend, w)) {
+		// The white source already covers the entire rectangle. Only
+		// rounded corners and X shapes need an additional mask texture.
+		unsigned int corner_radius = win_options(w).corner_radius;
+		if ((corner_radius || w->bounding_shaped) && !w->mask_image &&
+		    !renderer_bind_mask(r, backend, w)) {
 			return false;
 		}
 		w->shadow_image = renderer_shadow_from_mask(
-		    r, backend, filter, w->mask_image, win_options(w).corner_radius,
-		    (ivec2){.width = w->widthb, .height = w->heightb});
+		    r, backend, filter, w->mask_image, corner_radius,
+		    (ivec2){.width = w->widthb, .height = w->heightb}, !w->bounding_shaped);
 	}
 	if (!w->shadow_image) {
 		log_error("Failed to create shadow");
 		return false;
 	}
 	return true;
+}
+
+static image_handle renderer_shadow(struct renderer *r, struct backend_base *backend,
+                                    struct win *w) {
+	if (w->shadow_image) {
+		return w->shadow_image;
+	}
+	auto hint = w->dwm.hint;
+	ivec2 size = {.width = w->widthb, .height = w->heightb};
+	unsigned corners = win_options(w).corner_radius;
+	bool full = ivec2_eq(size, hint.area.size) && w->dwm.shadow == DWM_SHADOW_DEFAULT &&
+	            !w->g.border_width && !corners;
+	bool column = w->dwm.shadow == DWM_SHADOW_TILE && w->g.border_width &&
+	              size.width < hint.area.size.width && size.height <= hint.area.size.height &&
+	              size.height * 4 >= hint.area.size.height * 3;
+	if ((hint.kind == DWM_TILE || hint.kind == DWM_GRID) && !w->bounding_shaped &&
+	    (full || column) &&
+	    !(backend->ops.quirks(backend) & BACKEND_QUIRK_SLOW_BLUR)) {
+		// Each slot has a fixed filter profile. Position, scale, clipping
+		// and opacity still come from the current frame's command.
+		int scale = dwm_hidpi(hint.area.size.width, hint.area.size.height);
+		int middle = hint.area.origin.x + hint.area.size.width / 2;
+		enum tile_slot side = full ? TILE_FULL :
+		    (w->g.x + size.width / 2 < middle ? TILE_LEFT : TILE_RIGHT);
+		auto slot = &r->tile_shadows[scale * TILE_SLOTS + side];
+		if (!slot->image) {
+			if (!renderer_bind_shadow(r, backend, w)) {
+				return NULL;
+			}
+			// Transfer ownership only after generating the usual mask,
+			// including rounded corners on a split column.
+			slot->size = size;
+			slot->corner_radius = corners;
+			slot->image = w->shadow_image;
+			w->shadow_image = NULL;
+			log_debug("Created shared tile shadow %dx%d", size.width, size.height);
+			return slot->image;
+		}
+		// Never evict an image another command may reference in this frame.
+		if (ivec2_eq(size, slot->size) && corners == slot->corner_radius) {
+			return slot->image;
+		}
+	}
+	return renderer_bind_shadow(r, backend, w) ? w->shadow_image : NULL;
 }
 
 /// Go through the list of commands and replace symbolic image references with real
@@ -423,11 +529,10 @@ static bool renderer_prepare_commands(struct renderer *r, struct backend_base *b
 		case BACKEND_COMMAND_BLIT:
 			assert(cmd->source != BACKEND_COMMAND_SOURCE_BACKGROUND);
 			if (cmd->source == BACKEND_COMMAND_SOURCE_SHADOW) {
-				if (w->shadow_image == NULL &&
-				    !renderer_bind_shadow(r, backend, w)) {
+				cmd->blit.source_image = renderer_shadow(r, backend, w);
+				if (!cmd->blit.source_image) {
 					return false;
 				}
-				cmd->blit.source_image = w->shadow_image;
 			} else if (cmd->source == BACKEND_COMMAND_SOURCE_WINDOW) {
 				if (win_drawn_from_dust_copy(w)) {
 					// Its client took the contents away: what was
@@ -507,6 +612,108 @@ void renderer_ensure_images_ready(struct renderer *r, struct backend_base *backe
 	}
 }
 
+// A bar or a client on the other output may be lower in the stack. Keep
+// the blur kernel's entire footprint clear of those layers. Deformed meshes
+// can paint beyond their masks, so stop at them unconditionally.
+static unsigned wallpaper_blur_command(struct layout *layout, ivec2 padding,
+                                       struct ibox *box, region_t *clear) {
+	unsigned i = layout->first_layer_start;
+	dynarr_foreach(layout->layers, layer) {
+		auto cmd = &layout->commands[i];
+		auto hint = layer->win->dwm.hint;
+		if (cmd->op == BACKEND_COMMAND_BLUR && cmd->blur.opacity == 1 &&
+		    !cmd->blur.source_mask && (hint.kind == DWM_TILE || hint.kind == DWM_GRID) &&
+		    hint.area.size.width > 0 && hint.area.size.height > 0 &&
+		    pixman_region32_not_empty(cmd->blur.target_mask)) {
+			*box = hint.area;
+			scoped_region_t area = region_from_box(*box);
+			scoped_region_t below;
+			pixman_region32_init(&below);
+			for (unsigned j = layout->first_layer_start; j < i; j++) {
+				pixman_region32_union(&below, &below, &layout->commands[j].target_mask);
+			}
+			if (pixman_region32_contains_rectangle(&below, pixman_region32_extents(&area)) !=
+			    PIXMAN_REGION_OUT) {
+				return 0;
+			}
+			if (pixman_region32_not_empty(&below)) {
+				resize_region_in_place(&below, padding.width, padding.height);
+			}
+			pixman_region32_subtract(clear, &area, &below);
+			return pixman_region32_not_empty(clear) ? i : 0;
+		}
+		if (layer->dusting || layer->wobbling) {
+			return 0;
+		}
+		i += layer->number_of_commands;
+	}
+	return 0;
+}
+
+static bool renderer_execute(struct renderer *r, struct backend_base *backend,
+                             struct layout *layout, image_handle root_image, ivec2 padding) {
+	auto cache = &r->wallpaper;
+	auto cmds = layout->commands;
+	unsigned count = layout->number_of_commands;
+	if (!root_image || cache->generation != layout->root_image_generation) {
+		release_wallpaper(r, backend);
+	}
+	struct ibox box;
+	scoped_region_t clear;
+	pixman_region32_init(&clear);
+	unsigned i = 0;
+	if (root_image && !(backend->ops.quirks(backend) & BACKEND_QUIRK_SLOW_BLUR)) {
+		i = wallpaper_blur_command(layout, padding, &box, &clear);
+	}
+	if (!i || (cache->image && !ibox_eq(cache->area, box))) {
+		return backend_execute(backend, r->back_image, count, cmds);
+	}
+
+	// Only modify the temporary culled masks. Layout history must retain
+	// the full blur command for damage comparisons against later frames.
+	auto mask = &r->culled_masks[i];
+	if (cache->image) {
+		pixman_region32_intersect(&clear, &clear, &cache->valid);
+		pixman_region32_intersect(&clear, &clear, mask);
+		if (!pixman_region32_not_empty(&clear)) {
+			return backend_execute(backend, r->back_image, count, cmds);
+		}
+		pixman_region32_subtract(mask, mask, &clear);
+		// When the whole pass is reusable, no edge needs to sample its input.
+		if (!pixman_region32_not_empty(mask)) {
+			pixman_region32_subtract(&r->culled_masks[0], &r->culled_masks[0], &clear);
+		}
+		log_debug("Reusing wallpaper blur %dx%d", box.size.width, box.size.height);
+		if (!backend_execute(backend, r->back_image, i + 1, cmds) ||
+		    !backend->ops.copy_area(backend, box.origin, r->back_image, cache->image, &clear)) {
+			return false;
+		}
+	} else {
+		// Capture only an already required full pass, before drawing the
+		// shadow or window. No client pixels are stored in this texture.
+		scoped_region_t area = region_from_box(box);
+		if (!pixman_region32_equal(&area, mask)) {
+			return backend_execute(backend, r->back_image, count, cmds);
+		}
+		if (!backend_execute(backend, r->back_image, i + 1, cmds)) {
+			return false;
+		}
+		cache->image = backend->ops.new_image(backend, r->format, box.size);
+		if (cache->image) {
+			cache->area = box;
+			cache->generation = layout->root_image_generation;
+			pixman_region32_init(&cache->valid);
+			pixman_region32_copy(&cache->valid, &clear);
+			pixman_region32_translate(&clear, -box.origin.x, -box.origin.y);
+			if (!backend->ops.copy_area(backend, ivec2_neg(box.origin), cache->image,
+			                            r->back_image, &clear)) {
+				release_wallpaper(r, backend);
+			}
+		}
+	}
+	return backend_execute(backend, r->back_image, count - i - 1, cmds + i + 1);
+}
+
 /// @return true if a frame is rendered, false if this frame is skipped.
 bool renderer_render(struct renderer *r, struct backend_base *backend,
                      image_handle root_image, struct layout_manager *lm,
@@ -520,6 +727,7 @@ bool renderer_render(struct renderer *r, struct backend_base *backend,
 		// concurrent with our CPU tasks to save time.
 		x_set_error_action_abort(
 		    backend->c, xcb_sync_trigger_fence(backend->c->c, xsync_fence));
+		xcb_flush(backend->c->c);
 	}
 	// TODO(yshui) In some cases we can render directly into the back buffer, and
 	// don't need the intermediate back_image. Several conditions need to be met: no
@@ -614,8 +822,7 @@ bool renderer_render(struct renderer *r, struct backend_base *backend,
 		                       &r->monitor_repaint_region[past_frame]);
 	}
 
-	if (!backend_execute(backend, r->back_image, layout->number_of_commands,
-	                     layout->commands)) {
+	if (!renderer_execute(r, backend, layout, root_image, blur_size)) {
 		log_error("Failed to complete execution of the render commands");
 		return false;
 	}
@@ -650,10 +857,6 @@ bool renderer_render(struct renderer *r, struct backend_base *backend,
 		backend->ops.copy_area(backend, (ivec2){}, r->back_buffer_copy[r->frame_index],
 		                       backend->ops.back_buffer(backend), &region);
 		pixman_region32_fini(&region);
-	}
-
-	if (backend->ops.present && !backend->ops.present(backend)) {
-		log_warn("Failed to present the frame");
 	}
 
 	// "Un-cull" the render commands, so later damage calculation using those commands

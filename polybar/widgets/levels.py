@@ -57,8 +57,9 @@ def icon(cr, kind):
 
 
 class Levels(Surface):
-    def __init__(self, bus, blocked):
+    def __init__(self, bus, blocked, island=None):
         super().__init__('Level', passive=True)
+        self.island = island
         self.bus, self.blocked = bus, blocked
         self.areas = dict(outputs())
         self.tick = self.timer = None
@@ -74,7 +75,11 @@ class Levels(Surface):
                     or kind not in ('audio', 'brightness', 'muted') or value > 999):
                 reply.return_dbus_error('org.lumen.Levels.Unavailable', 'No matching output')
                 return
-            self.update(self.areas[monitor], kind, value)
+            if (self.island and monitor == os.environ.get('MONITOR')
+                    and self.island.meter(kind, value)):
+                self.dismiss()
+            else:
+                self.update(self.areas[monitor], kind, value)
         reply.return_value(None)
 
     def sample(self, now):

@@ -256,15 +256,20 @@ static int64_t dust_now_ms(void) {
 	return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-void win_release_dust_snapshot(backend_t *base, struct win *w) {
-	for (int i = 0; i < 2; i++) {
-		if (w->dust_snapshot[i]) {
-			xcb_pixmap_t pixmap = base->ops.release_image(base, w->dust_snapshot[i]);
-			w->dust_snapshot[i] = NULL;
-			if (pixmap != XCB_NONE) {
-				xcb_free_pixmap(base->c->c, pixmap);
-			}
+static void release_dust_image(backend_t *base, image_handle *image) {
+	if (*image) {
+		xcb_pixmap_t pixmap = base->ops.release_image(base, *image);
+		*image = NULL;
+		if (pixmap != XCB_NONE) {
+			xcb_free_pixmap(base->c->c, pixmap);
 		}
+	}
+}
+
+void win_release_dust_snapshot(backend_t *base, struct win *w) {
+	release_dust_image(base, &w->dust_spare);
+	for (int i = 0; i < 2; i++) {
+		release_dust_image(base, &w->dust_snapshot[i]);
 	}
 	w->dust_frozen = NULL;
 }
@@ -280,16 +285,27 @@ static bool win_turns_to_dust(const struct win *w) {
 #define DUST_LIVE_MS 200
 
 static bool win_copy_dust_snapshot(struct session *ps, struct win *w, int slot, ivec2 size) {
+	auto base = ps->backend_data;
 	if (w->dust_snapshot[slot] == NULL || !ivec2_eq(size, w->dust_snapshot_size[slot])) {
-		if (w->dust_snapshot[slot]) {
-			xcb_pixmap_t pixmap =
-			    ps->backend_data->ops.release_image(ps->backend_data, w->dust_snapshot[slot]);
-			if (pixmap != XCB_NONE) {
-				xcb_free_pixmap(ps->c.c, pixmap);
-			}
+		// A split displaces a full-size texture. Retain just that allocation,
+		// never the other (safe) slot or a frozen copy. A subsequent restore
+		// overwrites all of it before it can enter the live/safe rotation.
+		if (w->dust_snapshot[slot] && !w->dust_spare && !w->dust_frozen &&
+		    w->dwm.duration && w->dwm.curve == DWM_SPLIT &&
+		    ivec2_eq(w->dust_snapshot_size[slot], w->dwm.hint.area.size)) {
+			w->dust_spare = w->dust_snapshot[slot];
+			w->dust_spare_size = w->dust_snapshot_size[slot];
+			w->dust_snapshot[slot] = NULL;
 		}
-		w->dust_snapshot[slot] = ps->backend_data->ops.new_image(
-		    ps->backend_data, BACKEND_IMAGE_FORMAT_PIXMAP, size);
+		release_dust_image(base, &w->dust_snapshot[slot]);
+		if (w->dust_spare && ivec2_eq(size, w->dust_spare_size)) {
+			log_debug("Reusing tile snapshot %dx%d", size.width, size.height);
+			w->dust_snapshot[slot] = w->dust_spare;
+			w->dust_spare = NULL;
+		} else {
+			w->dust_snapshot[slot] = base->ops.new_image(
+			    base, BACKEND_IMAGE_FORMAT_PIXMAP, size);
+		}
 		w->dust_snapshot_size[slot] = size;
 		if (w->dust_snapshot[slot] == NULL) {
 			return false;
@@ -297,10 +313,13 @@ static bool win_copy_dust_snapshot(struct session *ps, struct win *w, int slot, 
 	}
 	region_t all;
 	pixman_region32_init_rect(&all, 0, 0, (uint)size.width, (uint)size.height);
-	ps->backend_data->ops.copy_area(ps->backend_data, (ivec2){}, w->dust_snapshot[slot],
-	                                w->win_image, &all);
+	bool copied = base->ops.copy_area(base, (ivec2){}, w->dust_snapshot[slot],
+	                                  w->win_image, &all);
 	pixman_region32_fini(&all);
-	return true;
+	if (!copied) {
+		release_dust_image(base, &w->dust_snapshot[slot]);
+	}
+	return copied;
 }
 
 /// How long a window asked to close may take to go before it is drawn live again,
@@ -342,6 +361,10 @@ void win_update_dust_snapshot(struct session *ps, struct win *w) {
 	    w->dwm.hint.kind == DWM_BYPASS || w->dwm.hint.kind == DWM_RESIZE) {
 		win_release_dust_snapshot(ps->backend_data, w);
 		return;
+	}
+	if (w->dust_spare && (!ivec2_eq(w->dust_spare_size, w->dwm.hint.area.size) ||
+	                      (w->dwm.hint.kind != DWM_TILE && w->dwm.hint.kind != DWM_GRID))) {
+		release_dust_image(ps->backend_data, &w->dust_spare);
 	}
 	ivec2 size = {.width = w->widthb, .height = w->heightb};
 	if (size.width <= 0 || size.height <= 0) {
@@ -448,7 +471,7 @@ bool win_update_opacity_prop(struct x_connection *c, struct atom *atoms, struct 
 	if (!w->has_opacity_prop && detect_client_opacity) {
 		// didn't find opacity prop on the frame, try to get client opacity
 		auto client_win = wm_ref_client_of(w->tree_ref);
-		if (client_win != NULL) {
+		if (client_win != NULL && wm_ref_win_id(client_win) != win_id(w)) {
 			w->has_opacity_prop = wid_get_opacity_prop(
 			    c, atoms, wm_ref_win_id(client_win), OPAQUE, &w->opacity_prop);
 		}
@@ -831,14 +854,12 @@ int win_update_role(struct x_connection *c, struct atom *atoms, struct win *w) {
 /**
  * Check if a window is bounding-shaped.
  */
-static inline bool win_bounding_shaped(struct x_connection *c, xcb_window_t wid) {
-	xcb_shape_query_extents_reply_t *reply;
-	bool bounding_shaped;
-	reply = xcb_shape_query_extents_reply(c->c, xcb_shape_query_extents(c->c, wid), NULL);
-	bounding_shaped = reply && reply->bounding_shaped;
+static inline void win_query_bounding_shape(struct x_connection *c, struct win *w) {
+	auto reply = xcb_shape_query_extents_reply(
+	    c->c, xcb_shape_query_extents(c->c, win_id(w)), NULL);
+	w->bounding_shaped = reply && reply->bounding_shaped;
+	w->rectangular_shape_known = reply && !reply->bounding_shaped;
 	free(reply);
-
-	return bounding_shaped;
 }
 
 static uint32_t
@@ -1403,28 +1424,25 @@ void win_on_client_update(session_t *ps, struct win *w) {
 		return;
 	}
 
-	win_update_wintype(&ps->c, ps->atoms, w);
+	// A map and a client change often arrive together. Merge both sets of
+	// requests before win_update_properties reads them in this same pass.
+	xcb_atom_t changed[] = {
+	    ps->atoms->a_NET_WM_WINDOW_TYPE, ps->atoms->a_NET_WM_NAME,
+	    ps->atoms->aWM_CLASS, ps->atoms->aWM_WINDOW_ROLE, ps->atoms->aWM_CLIENT_LEADER,
+	};
+	win_set_properties_stale(w, changed, ARR_SIZE(changed));
 
 	xcb_window_t client_win_id = win_client_id(w, /*fallback_to_self=*/true);
 	// Get frame widths. The window is in damaged area already.
 	win_update_frame_extents(&ps->c, ps->atoms, w, client_win_id, ps->o.frame_opacity);
 
-	// Get window group
-	if (ps->o.track_leader) {
-		auto new_leader = win_get_leader_property(&ps->c, ps->atoms, client_win_id,
-		                                          ps->o.detect_transient,
-		                                          ps->o.detect_client_leader);
-		wm_ref_set_leader(ps->wm, w->tree_ref, new_leader);
-	}
-
-	// Get window name and class if we are tracking them
-	win_update_name(&ps->c, ps->atoms, w);
-	win_update_class(&ps->c, ps->atoms, w);
-	win_update_role(&ps->c, ps->atoms, w);
-
 	// Update everything related to conditions
 	win_set_flags(w, WIN_FLAGS_FACTOR_CHANGED);
 
+	if (client_win_id == win_id(w)) {
+		w->client_pictfmt = w->pictfmt;
+		return;
+	}
 	auto r = XCB_AWAIT(xcb_get_window_attributes, ps->c.c, client_win_id);
 	if (!r) {
 		return;
@@ -1716,8 +1734,10 @@ void win_update_bounding_shape(struct x_connection *c, struct win *w, bool shape
 	// Start with the window rectangular region
 	win_get_region_local(w, &w->bounding_shape);
 
-	if (shape_exists) {
-		w->bounding_shaped = win_bounding_shaped(c, win_id(w));
+	// A default bounding shape tracks the geometry above. A client changing
+	// its mask generates ShapeNotify, even if the size stays the same.
+	if (shape_exists && !w->rectangular_shape_known) {
+		win_query_bounding_shape(c, w);
 	}
 
 	// Only request for a bounding region if the window is shaped
@@ -1993,7 +2013,17 @@ static bool win_advance_animation(struct win *w, double delta_t,
 	if (!script_instance_is_finished(w->running_animation_instance)) {
 		auto elapsed_slot =
 		    script_elapsed_slot(w->running_animation_instance->script);
-		w->running_animation_instance->memory[elapsed_slot] += delta_t;
+		// Keep the scale/fade and dust on the same startup cadence as the
+		// tile being resized, even if the first frame arrived late.
+		auto elapsed = &w->running_animation_instance->memory[elapsed_slot];
+		if ((w->dwm.hint.kind == DWM_TILE || w->dwm.hint.kind == DWM_GRID) &&
+		    (w->running_animation_trigger == ANIMATION_TRIGGER_OPEN ||
+		     w->running_animation_trigger == ANIMATION_TRIGGER_CLOSE)) {
+			int64_t step = dwm_startup_step_ms(llround(*elapsed * 1000),
+			                                   llround(delta_t * 1000));
+			delta_t = (double)step / 1000.0;
+		}
+		*elapsed += delta_t;
 		auto result =
 		    script_instance_evaluate(w->running_animation_instance, (void *)win_ctx);
 		if (result != SCRIPT_EVAL_OK) {
@@ -2355,6 +2385,7 @@ void win_map_start(struct session *ps, struct win *w) {
 	}
 
 	w->dwm = (struct dwm_motion){.shadow = w->dwm.shadow};
+	w->rectangular_shape_known = false;
 	win_set_property_stale(w, ps->atoms->a_DWM_LUMEN_V1);
 	w->client_withdrew = false;
 	w->dust_snapshot_dirty = true;

@@ -15,7 +15,7 @@ from layout import Box
 CLIENTS, CURRENT, VIEWPORT, NAMES, CLASS, WM_CHECK, WM_NAME = range(7)
 FLOAT_BARS, WM_PID = 11, 12
 ACTIVE, MOTION = 14, 15
-ACCENT = 17
+ACCENT, AWAKE = 17, 18
 LIB = Path(os.getenv('DEBIAN_DESKTOP_PREFIX') or Path.home()/'.local') / 'lib/debian-desktop/libdetails.so'
 
 
@@ -53,6 +53,8 @@ class Panel:
         self.lib.panel_clients.argtypes = [ct.POINTER(ct.c_uint32),ct.c_int,ct.POINTER(Client)]
         self.lib.panel_accent.argtypes = [ct.c_char_p]
         self.lib.panel_accent.restype = None
+        self.lib.panel_keep_awake.argtypes = [ct.c_uint32, ct.c_int]
+        self.lib.panel_keep_awake.restype = None
         for name in ['panel_ready','panel_close','panel_end','panel_swap','panel_switch','motion_close']:
             getattr(self.lib, name).restype = None
         esc = keycode(Gdk.KEY_Escape)
@@ -105,6 +107,14 @@ class Panel:
         values = self.numbers(key)
         return values[0] if values else None
 
+    @property
+    def awake_requested(self):
+        return self.numbers(AWAKE, self.check) == [1]
+
+    @awake_requested.setter
+    def awake_requested(self, value):
+        self.lib.panel_keep_awake(self.check, value)
+
     def tags(self):
         labels = self.prop(NAMES).decode('utf-8','replace').split('\0')
         return [s.strip(' \u200b') for s in labels[self.start:self.start+9]]
@@ -141,8 +151,13 @@ class Panel:
     def workspaces(self,ids,tiled=None):
         views = [{} for _ in range(9)]
         current = None
+        self.covered = False
         for row,box in self.clients(ids):
             current = row.desktop-self.start
+            if (not row.hidden and box.x <= self.bounds.x and box.y <= self.bounds.y
+                    and box.x+box.w >= self.bounds.x+self.bounds.w
+                    and box.y+box.h >= self.area.y+self.area.h):
+                self.covered = True
             if tiled is not None and row.movable and not row.hidden:
                 tiled[row.win] = box
             for tag,view in enumerate(views):

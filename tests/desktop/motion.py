@@ -153,11 +153,33 @@ def overview(select=None):
 
 move(640, 15)  # Keep pointer focus off all moving clients.
 red = client('Red', 0xE42222)
+wait(.4)
+single = visible()[red]
+start = log.stat().st_size
 green = client('Green', 0x22E422)
 until(lambda: len(visible()) == 2)
 left, right = visible()[red], visible()[green]
 assert left[0] < 100 and right[0] > 640 and left[2] > right[2]
 settled(red, green)
+full, tile = path(events(start), red, 'split')
+assert full == single and tile[:2] == left[:2] and tile[2] < full[2]
+start = log.stat().st_size
+lib.XDestroyWindow(d, int(green, 0))
+wait()
+until(lambda: visible() == {red: single})
+until(lambda: f'dwm motion {red} split ' in events(start))
+assert path(events(start), red, 'split') == (tile, full)
+wait(.75)
+shadow = f'Created shared tile shadow {full[2]}x{full[3]}'
+assert events(0).count(shadow) == 1, 'full-size shadow was not reused on close'
+assert f'Reusing tile snapshot {full[2]}x{full[3]}' in events(start), 'lost full-size snapshot storage'
+for y in (84, 415, 760):
+    assert all(matches(p, red) for p in stripe(y)), 'stale pixels after expanding a single tile'
+print('PASS: split and restore cover the work area without residual frames')
+green = client('Green', 0x22E422)
+settled(red, green)
+split_shadow = f'Created shared tile shadow {tile[2]}x{tile[3]}'
+assert events(0).count(split_shadow) == 1, 'split column shadow was not reused'
 
 # Observe a moving edge rather than assuming a particular frame number or duration.
 # Three swaps allow a slow software renderer to miss a sample during one transition.

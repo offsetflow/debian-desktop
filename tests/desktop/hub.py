@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(os.environ['FIXTURE_REPO'])/'polybar/widgets'))
 from cover import landscape
 from hub import Hub
 from hub_input import Wheel
+from instances import panels
 import hub_view as view
 import hub_wall_view as film
 from gi.repository import GdkPixbuf
@@ -136,8 +137,25 @@ def check_awake():
         lib.XSetScreenSaver(d, 1, 7, 1, 1)
         tap(426, 191)
         until(lambda: value('hub-awake') == 'on')
+        combo('Escape')
+        closed()
         until(lambda: query().idle >= 1300, 4)
         assert info.state == 0, 'screensaver activated while keeping awake'
+        # A monitor change or live update replaces the bar and its GTK process.
+        # The replacement must resume both inhibitors before the next popup.
+        bars = list(panels())
+        assert len(bars) == 2
+        for pid in bars:
+            subprocess.run(['polybar-msg', '-p', pid, 'cmd', 'restart'], check=True, timeout=3)
+        until(lambda: value('hub-devices.log').count('systemd-inhibit ') == 2, 6)
+        until(lambda: value('hub-awake') == 'on' and query().idle >= 1300, 4)
+        assert info.state == 0, 'bar restart lost the idle inhibitor'
+        # An explicit lock request must still work under the same inhibition.
+        lib.XActivateScreenSaver(d)
+        assert query().state == 1
+        lib.XResetScreenSaver(d)
+        combo('Super_L', 'space')
+        page('home')
         tap(426, 191)
         until(lambda: value('hub-awake') == 'off')
         until(lambda: query().state == 1, 4)
@@ -145,7 +163,8 @@ def check_awake():
         lib.XSetScreenSaver(d, *original)
         lib.XResetScreenSaver(d)
         wait()
-    print('PASS: keeping awake suspends and restores X11 idle blanking', flush=True)
+    print('PASS: keeping awake survives bar restart, allows manual lock and restores idle blanking',
+          flush=True)
 
 
 def smooth_scroll():
@@ -226,7 +245,8 @@ def check_gallery():
 
 def check_redraw(scale):
     # Compare actual invalidations with a full paint at a fixed animation time.
-    panel = Hub(SimpleNamespace(lib=SimpleNamespace(panel_shortcut=lambda _: True)))
+    panel = Hub(SimpleNamespace(lib=SimpleNamespace(panel_shortcut=lambda _: True),
+                                awake_requested=False))
     panel.page = 'home'
     panel.clock_time = datetime(2026, 12, 31, 23, 59, 58)
     panel.timeline.show(view.HOME, 0, animate=False)

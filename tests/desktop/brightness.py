@@ -1,7 +1,7 @@
 """Private Xvfb and stub brightness providers only."""
 import os
 from pathlib import Path
-from input import Gdk, click, out, root, until, wait, windows
+from input import Gdk, click, out, prop, root, shape_rectangles, until, wait, windows
 
 home = Path.home()
 assert str(home).startswith('/tmp/lumen-desktop.') and root.get_width() == 5760
@@ -37,17 +37,23 @@ for side, edge in (('left', 1920), ('right', 5760)):
     click(x, y, 4)
     until(lambda: events(side) == ['get','up','get'])
     assert (home/f'light-{side}').read_text().strip() == '85'
-    # Both bars reuse one click-through popup at the originating monitor's DPI.
-    box = (810, 942, 300, 52) if side == 'left' else (3615, 1909, 450, 78)
-    until(lambda: any(w[3:] == box for w in windows('LumenLevel')))
-    popup, = windows('LumenLevel')
+    # The secondary retains its own OSD. Only the primary uses the island.
+    cls = 'LumenLevel' if side == 'left' else 'LumenIsland'
+    box = (810, 942, 300, 52) if side == 'left' else (3570, 0, 540, 276)
+    until(lambda: any(w[3:] == box for w in windows(cls)))
+    popup, = windows(cls)
+    if side == 'right':
+        until(lambda: prop(popup[0], '_LUMEN_ISLAND_STATE').endswith('"brightness"'))
+        assert shape_rectangles(popup[0]) == [(0, 0, 540, 54)]
+    else:
+        assert prop(windows('LumenIsland')[0][0], '_LUMEN_ISLAND_STATE').endswith('"clock"')
     wait(.25)
     panel(side).savev(str(out/f'{side}-up.png'), 'png', [], [])
     Gdk.pixbuf_get_from_window(root, *box).savev(str(out/f'{side}-capsule.png'), 'png', [], [])
     click(x, y, 5)
     until(lambda: events(side)[-2:] == ['down','get'])
     assert (home/f'light-{side}').read_text().strip() == '80'
-    assert windows('LumenLevel') == [popup]
+    assert windows(cls) == [popup]
     click(x, y, 1)
     until(lambda: events(side) == ['get','up','get','down','get','get'])
     assert events(other) == before

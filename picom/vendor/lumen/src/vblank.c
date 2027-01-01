@@ -512,6 +512,19 @@ static bool vblank_scheduler_schedule_internal(struct vblank_scheduler *self) {
 	return fn(self);
 }
 
+void vblank_scheduler_prefetch(struct vblank_scheduler *self) {
+	if (self->type != VBLANK_SCHEDULER_PRESENT || self->vblank_event_requested ||
+	    self->wind_down || dynarr_len(self->callbacks)) {
+		return;
+	}
+	if (vblank_scheduler_schedule_internal(self)) {
+		// A callback registered at the end of this frame will use this
+		// request. With no callback, the single tick expires on its own.
+		self->wind_down = 1;
+		xcb_flush(self->c->c);
+	}
+}
+
 bool vblank_scheduler_schedule(struct vblank_scheduler *self,
                                vblank_callback_t vblank_callback, void *user_data) {
 	// Schedule a new vblank event if there are no callbacks currently scheduled.

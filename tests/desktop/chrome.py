@@ -76,6 +76,22 @@ try:
         expect(inner, 1)
         transfer(outer, 1)
     expect(outer, 1)
+    focus()
+    wid = window()[0]
+
+    def hidden():
+        return '_NET_WM_STATE_HIDDEN' in prop(wid, '_NET_WM_STATE')
+
+    mod('2')
+    until(hidden, 5)
+    mod('a')
+    until(lambda: windows('DwmOverviewCard') and not hidden(), 5)
+    combo('Escape')
+    until(hidden, 5)
+    mod('1')
+    until(lambda: not hidden() and active() == wid, 5)
+    expect(outer, 1)
+    print('PASS: parked Chrome resumes for overview and on return')
     transfer(inner, 1)
     transfer(outer, 1)
     focus()

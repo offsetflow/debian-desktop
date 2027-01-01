@@ -22,8 +22,8 @@ def count(name):
 
 
 def capsule():
-    for window in windows('LumenLevel'):
-        if 'IsViewable' in subprocess.check_output(['xwininfo', '-id', window[0]], text=True):
+    for window in windows('LumenIsland'):
+        if prop(window[0], '_LUMEN_ISLAND_STATE').endswith(('"volume"', '"brightness"')):
             return window
 
 
@@ -211,16 +211,17 @@ previous = active()
 subprocess.run([ui/'level.sh', 'audio', 'up'], check=True)
 until(capsule)
 shown = capsule()
-assert shown[3:] == (490, 684, 300, 52), shown
+assert shown[3:] == (460, 0, 360, 184), shown
+assert not windows('LumenLevel')
 wait(.38)
 img = shot('volume')
 # Check the rendered 64% progress on each side of the expected end.
 def blue_at(offset):
-    i = (shown[4] + 26)*img.get_rowstride() + (shown[3] + offset)*img.get_n_channels()
+    i = (shown[4] + 18)*img.get_rowstride() + (shown[3] + offset)*img.get_n_channels()
     red, _, blue = img.get_pixels()[i:i+3]
     return blue > 205 and blue - red > 90
 
-assert blue_at(142) and not blue_at(182), 'missing or incorrect audio fill'
+assert blue_at(166) and not blue_at(214), 'missing or incorrect audio fill'
 subprocess.run([ui/'level.sh', 'audio', 'down'], check=True)
 assert capsule() == shown and active() == previous
 assert count('displayed') == 0

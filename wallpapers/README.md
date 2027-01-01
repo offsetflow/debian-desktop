@@ -39,10 +39,14 @@
 
 用 `./wallpapers/live-wallpaper.sh on los-angeles-night` 切回洛杉矶。
 
+个人 MP4 也可以放入用户图库，例如 `city-4k.mp4`。运行 `./wallpapers/live-wallpaper.sh on city-4k` 即可静音循环播放。名称只用英文字母、数字、下划线和短横线，调用时省略 `.mp4`。为兼容仍在运行的旧版桌面，选择记录首行保留上次内置壁纸，第二行记录个人视频。切回内置壁纸时恢复为单行。
+
+双屏分辨率不同时，可在同一目录另放一份 `city-4k.1920x1080.mp4`。1080p 屏优先播放这个副本，减少显存占用。没有匹配副本的屏幕使用原文件。
+
 `on` 启用并记住选择，下次 startx 自动恢复。`off` 停止并恢复上次静态壁纸。
 `stop` 仅停止本次播放。重复启动不会创建多个播放器。
 
-视频来自 Apple 的 Los Angeles Night 和 New York Night 航拍素材，版权属于原作者。
+两段预设视频来自 Apple 的 Los Angeles Night 和 New York Night 航拍素材，版权属于原作者。
 视频和转换产物放在 `${XDG_DATA_HOME:-$HOME/.local/share}/debian-desktop/wallpapers/`，
 状态和日志分别在 XDG state/runtime 目录，不加入仓库。
 播放器由用户级 systemd 瞬态服务管理，每块屏幕一个实例。

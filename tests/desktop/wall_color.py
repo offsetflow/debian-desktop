@@ -49,7 +49,7 @@ def verify(ui, capsule):
     until(capsule)
     wait(.33)
     x, y = capsule()[3:5]
-    r, _, b = Gdk.pixbuf_get_from_window(root, x+117, y+26, 1, 1).get_pixels()[:3]
+    r, _, b = Gdk.pixbuf_get_from_window(root, x+142, y+18, 1, 1).get_pixels()[:3]
     assert r-b > 95, (r, b)
     violet = color(bytes.fromhex('aa00ff'))
     assert violet != orange

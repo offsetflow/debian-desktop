@@ -20,7 +20,7 @@ LUMEN = Path('bin/lumen-dwm-compositor')
 WATCH = build.LIB/'desktop-randr'
 BAR = doctor.BAR_CONFIG
 GROUPS = {
-    'lumen': (str(LUMEN), 'share/debian-desktop/picom/picom.conf'),
+    'lumen': (str(LUMEN), 'share/debian-desktop/picom/'),
     'panel': (str(WATCH), str(build.LIB/'libdetails.so'), 'share/debian-desktop/polybar/',
               'share/debian-desktop/wallpapers/', 'share/debian-desktop/x11/display-events.py',
               'share/debian-desktop/x11/monitors.py', 'share/debian-desktop/x11/scale_policy.py',

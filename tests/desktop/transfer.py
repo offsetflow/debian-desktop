@@ -366,10 +366,10 @@ print('PASS: seam debounce, pointer tracking and one clipped cue on reversal')
 
 
 def visible_corners():
-    # Ignore partially realized windows until they have actually mapped.
+    # Parked corners remain mapped so the compositor can keep the pixmaps.
     return {w[3:] for w in windows('LumenFocus')
-            if 'IsViewable' in subprocess.run(['xwininfo', '-id', w[0]],
-                                             capture_output=True, text=True).stdout}
+            if w[3]+w[5] > 0 and w[4]+w[6] > 0
+            and w[3] < root.get_width() and w[4] < root.get_height()}
 
 
 def focus_corners(win, area, desktop, scale):
@@ -382,9 +382,15 @@ def focus_corners(win, area, desktop, scale):
     move(px, py)
     until(lambda: visible_corners() == expected, 4)
     check_pointer(win, desktop, px, py)
-    until(lambda: not windows('LumenFocus'), 3)
+    until(lambda: not visible_corners(), 3)
+    cached = windows('LumenFocus')
+    assert len(cached) == 8 and all(w[3]+w[5] <= 0 for w in cached), cached
+    for w in cached:
+        assert 'IsViewable' in subprocess.check_output(['xwininfo', '-id', w[0]], text=True)
+    return {w[0] for w in cached}
 
 
-focus_corners(inner, left, 2, 1)
-focus_corners(outer, right, 10, 2)
-print('PASS: all focus corners follow per-monitor DPI, pass through input and fade')
+corners = focus_corners(inner, left, 2, 1)
+assert focus_corners(outer, right, 10, 2) == corners
+assert focus_corners(inner, left, 2, 1) == corners
+print('PASS: focus corners follow DPI, pass through input and reuse parked pixmaps')

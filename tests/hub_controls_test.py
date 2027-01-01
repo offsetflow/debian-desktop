@@ -2,6 +2,7 @@
 from collections import deque
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,7 +15,8 @@ class ControlsTest(unittest.TestCase):
     def setUp(self):
         self.jobs, self.messages = deque(), []
         self.changed = Mock()
-        self.controls = hub.Controls(self.changed, self.messages.append)
+        self.session = SimpleNamespace(awake_requested=False)
+        self.controls = hub.Controls(self.changed, self.messages.append, self.session)
         self.calls = []
         self.levels = {'HDMI-0': 100, 'eDP': 60}
         self.audio, self.muted = 63, False
@@ -303,7 +305,8 @@ class ControlsTest(unittest.TestCase):
             self.controls.toggle('awake')
             self.controls.hide()
             self.assertTrue(self.controls.values['awake'])
-            self.assertIn('--what=idle', gio.Subprocess.new.call_args.args[0])
+            command = gio.Subprocess.new.call_args.args[0]
+            self.assertEqual(command[:3], ['setsid', 'systemd-inhibit', '--what=idle'])
             suspend.assert_called_once_with()
             suspend.return_value.assert_not_called()
             pipe.close.assert_not_called()
@@ -311,6 +314,36 @@ class ControlsTest(unittest.TestCase):
             suspend.return_value.assert_called_once_with()
             pipe.close.assert_called_once()
             self.assertFalse(self.controls.values['awake'])
+
+    def test_panel_replacement_restores_only_the_current_session_request(self):
+        self.opened()
+        with patch.object(hub, 'Gio') as gio, patch.object(hub, 'suspend_screensaver') as suspend:
+            old, new = Mock(), Mock()
+            gio.Subprocess.new.side_effect = [old, new]
+            self.controls.toggle('awake')
+            self.controls.close()
+            self.assertTrue(self.session.awake_requested)
+            replacement = hub.Controls(self.changed, self.messages.append, self.session)
+            self.addCleanup(replacement.close)
+            self.assertTrue(replacement.values['awake'])
+            self.assertEqual(suspend.call_count, 2)
+            self.assertIs(replacement.inhibitor, new)
+            self.controls.exited(old, None)
+            self.assertTrue(self.session.awake_requested)
+            replacement.toggle_awake()
+            self.assertFalse(self.session.awake_requested)
+            self.assertFalse(replacement.values['awake'])
+
+    def test_failed_restore_clears_request(self):
+        self.session.awake_requested = True
+        with patch.object(hub, 'Gio'), patch.object(hub, 'suspend_screensaver', side_effect=OSError):
+            replacement = hub.Controls(self.changed, self.messages.append, self.session)
+            self.addCleanup(replacement.close)
+            self.assertFalse(replacement.values['awake'])
+            self.assertFalse(self.session.awake_requested)
+            self.assertFalse(self.messages)
+            replacement.show('HDMI-0')
+            self.assertEqual(self.messages, ['无法保持唤醒'])
 
     def test_reenable_ignores_exit_of_previous_inhibitor(self):
         self.opened()
@@ -330,6 +363,7 @@ class ControlsTest(unittest.TestCase):
             c.exited(new, None)
             resume_new.assert_called_once_with()
             self.assertFalse(c.values['awake'])
+            self.assertFalse(self.session.awake_requested)
             self.assertEqual(self.messages, ['无法保持唤醒'])
 
     def test_awake_rolls_back_if_either_inhibitor_fails(self):

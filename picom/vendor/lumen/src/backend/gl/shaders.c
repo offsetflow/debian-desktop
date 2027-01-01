@@ -92,6 +92,11 @@ const char masking_glsl[] = GLSL(330,
 	}
 	float mask_with_distance(out float edge) {
 		edge = 8.0;
+		// A negative radius denotes the solid default mask. Real masks,
+		// including rectangular shapes with radius zero, still sample it.
+		if (mask_corner_radius < 0.0) {
+			return 1.0;
+		}
 		vec2 mask_size = textureSize(mask_tex, 0);
 		vec2 maskcoord = texcoord - mask_offset;
 		vec4 mask = texture2D(mask_tex, maskcoord / mask_size);

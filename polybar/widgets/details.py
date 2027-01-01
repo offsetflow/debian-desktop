@@ -13,6 +13,7 @@ from bridge import Panel, PanelNotReady, bar_id, CLIENTS, FLOAT_BARS, WM_PID
 from drag import Drag
 from focus import Focus
 from hub import Hub
+from island import Island
 from instances import panels
 from levels import Levels
 from music import Player
@@ -39,6 +40,7 @@ class Desktop(Spectrum):
         self.panel = None
         self.crossings = self.focus = None
         self.volume = None
+        self.island = None
         self.levels = self.selection = self.hub = None
         self.dirty = None
         self.tries = 0
@@ -65,7 +67,10 @@ class Desktop(Spectrum):
             self.crossings = Crossings(self.panel.lib, lambda: self.busy() or self.drag.source)
             self.focus = Focus(self.panel, lambda: self.busy() or self.drag.source
                                or self.music.get_visible() or self.peek.get_visible())
-            self.levels = Levels(self.bus, self.busy)
+            self.island = Island(self.panel, self.music, self.busy)
+            self.hub.connect('show', self.island.visibility)
+            self.hub.connect('hide', self.island.visibility)
+            self.levels = Levels(self.bus, self.busy, self.island)
             self.selection = Selection(self.panel)
             self.recolor()
             GLib.io_add_watch(self.panel.fd, GLib.PRIORITY_DEFAULT,
@@ -73,6 +78,7 @@ class Desktop(Spectrum):
             self.bus.signal_subscribe(None,PLAYER,'Seeked',PATH,None,
                                       Gio.DBusSignalFlags.NONE,self.changed)
             self.refresh_windows()
+            self.music.update(self.player)
             self.refresh_layout()
             self.panel.lib.panel_ready(os.getpid())
             self.volume = Volume(self.publish_volume)
@@ -99,7 +105,7 @@ class Desktop(Spectrum):
                 self.show('')
             if self.hub.get_visible():
                 self.hub.redraw(*self.hub.cards)
-            for surface in (self.music, self.levels, self.peek):
+            for surface in (self.music, self.levels, self.peek, self.island):
                 if surface.get_visible():
                     surface.queue_draw()
 
@@ -115,6 +121,7 @@ class Desktop(Spectrum):
             self.floating = floating
 
     def read_input_state(self):
+        self.island.clock()
         # Fcitx5's Controller1 exposes State(), but no per-context StateChanged.
         # Share one non-blocking call. Never start a stopped input method.
         if not self.input_pending:
@@ -136,6 +143,8 @@ class Desktop(Spectrum):
         broadcast('input-method', {1: 'EN', 2: '中'}.get(state, ''))
 
     def show(self,line):
+        if self.island and line and self.proc:
+            self.island.spectrum(self.envelope.heights)
         NOTE = '  %{F'+accent.current+'}%{F-}  '
         super().show(line or NOTE)
 
@@ -146,9 +155,9 @@ class Desktop(Spectrum):
         return False
 
     def changed(self,bus,sender,path,interface,signal,params):
-        if self.panel and self.music.get_visible():
+        if self.panel and self.player:
             if signal=='Seeked' or (signal=='PropertiesChanged' and
-                    any(k in params.unpack()[1] for k in ('Metadata','Position','Rate','CanSeek'))):
+                    not {'Metadata','Position','Rate','CanSeek'}.isdisjoint(params.unpack()[1])):
                 self.music.update(self.player)
         if signal!='Seeked':
             super().changed(bus,sender,path,interface,signal,params)
@@ -158,12 +167,18 @@ class Desktop(Spectrum):
         self.clients = set(self.panel.numbers(CLIENTS))
         tiled = {} if self.drag.source else None
         snapshot = self.panel.workspaces(self.clients, tiled)
+        self.island.fullscreen = self.panel.covered
+        self.island.visibility()
         if tiled is not None and self.drag.frames != tiled:
             self.drag.cancel()
         old = self.peek.current
         self.peek.refresh(snapshot)
         if old != self.peek.current:
             self.music.dismiss()
+            # Crossing to the primary bar can change dwm's selected monitor
+            # in the same burst as a wheel event. Keep its level visible.
+            if self.island.mode == 'player':
+                self.island.dismiss()
             self.drag.cancel()
         # XCB can queue a notification while waiting for a property reply.
         return self.drain()
@@ -192,9 +207,11 @@ class Desktop(Spectrum):
             self.peek.dismiss()
             self.music.dismiss()
             self.levels.dismiss()
+            self.island.dismiss()
             self.crossings.reset()
             self.hub.shortcut(e.state)
         elif kind=='B':
+            self.island.dismiss()
             self.focus.dismiss()
             self.drag.begin(e,not self.busy())
             self.peek.dismiss()
@@ -208,6 +225,7 @@ class Desktop(Spectrum):
         elif kind=='A':
             self.focus.schedule()
         elif kind=='P' and not self.busy() and not self.drag.source:
+            self.island.dismiss()
             self.focus.dismiss()
             self.peek.dismiss()
             if self.music.get_visible():
@@ -228,7 +246,8 @@ class Desktop(Spectrum):
             self.recolor()
         elif kind=='M':
             name = self.panel.wm_class(e.win)
-            if name in ('lumenlevel', 'lumenselection', 'lumenhub', 'lumenwallpreview', 'lumenfocus'):
+            if name in ('lumenlevel', 'lumenselection', 'lumenhub', 'lumenwallpreview',
+                        'lumenfocus', 'lumenisland'):
                 return
             if name == 'polybar':
                 self.selection.bars.add(e.win)
@@ -238,6 +257,7 @@ class Desktop(Spectrum):
                 return
             if name in ('i3lock','dwmoverviewbackdrop','dwmoverviewcard','dmenu'):
                 self.blocked.add(e.win)
+                self.island.visibility()
                 self.levels.dismiss()
                 self.crossings.reset()
                 self.dismiss()
@@ -251,6 +271,7 @@ class Desktop(Spectrum):
             if e.win in self.blocked:
                 self.blocked.discard(e.win)
                 self.crossings.reset()
+                self.island.visibility()
             if e.win in self.drag.frames:
                 self.drag.cancel()
             if e.win in self.clients:
@@ -258,6 +279,9 @@ class Desktop(Spectrum):
         elif kind=='W':
             self.selection.schedule()
             self.schedule()
+        elif kind=='C' and e.win == self.panel.bar:
+            self.island.bar_hidden = self.panel.frame(e.win) != self.panel.bounds
+            self.island.visibility()
         elif kind=='R' or (kind=='C' and e.win in self.clients):
             if (kind=='C' and e.win == self.focus.active and self.focus.target
                     and self.panel.frame(e.win) != self.focus.target):
@@ -292,6 +316,8 @@ class Desktop(Spectrum):
                 self.hub.close()
             if self.levels:
                 self.levels.close()
+            if self.island:
+                self.island.close()
             if self.selection:
                 self.selection.close()
             if self.crossings:

@@ -85,4 +85,33 @@ SELECTED_WALLPAPER='' "$repo_dir/wallpapers/select-wallpaper.sh"
 grep -Fqx live "$state_dir/debian-desktop/wallpaper-mode"
 grep -Fqx "$custom" "$state_dir/debian-desktop/wallpaper"
 
+# Use an isolated launcher to check video selection and login restoration.
+export DISPLAY=:99 DEBIAN_DESKTOP_PREFIX="$tmp_dir"
+cat >"$stub_dir/xrandr" <<'EOF'
+#!/bin/sh
+echo 'Monitors: 2'
+echo ' 0: +*HDMI-0 3840/530x2160/290+1920+0 HDMI-0'
+echo ' 1: +DP-2 1920/344x1080/194+0+0 DP-2'
+EOF
+printf '#!/bin/sh\nexit 1\n' >"$stub_dir/systemctl"
+printf '#!/bin/sh\nfor arg do :; done\necho "$arg" >>"$COMMAND_LOG"\n' >"$stub_dir/systemd-run"
+for cmd in xwinwrap mpv; do ln -s /bin/true "$stub_dir/$cmd"; done
+chmod +x "$stub_dir/"{xrandr,systemctl,systemd-run}
+live="$repo_dir/wallpapers/live-wallpaper.sh"
+choice="$state_dir/debian-desktop/live-wallpaper"
+printf 'new-york-night\n' >"$choice"
+printf video >"$gallery/clip.1920x1080.mp4"
+printf video >"$gallery/new-york-night.mp4"
+printf video >"$gallery/clip.mp4"
+: >"$command_log"
+"$live" on clip
+printf 'new-york-night\nclip\n' | diff -u - "$choice"
+"$live" start
+for run in 1 2; do printf '%s\n' "$gallery/clip.mp4" "$gallery/clip.1920x1080.mp4"; done | diff -u - "$command_log"
+printf video >"$gallery/../outside.mp4"
+if "$live" on ../outside 2>/dev/null; then exit 1; fi
+printf 'new-york-night\nclip\n' | diff -u - "$choice"
+"$live" on new-york-night
+printf 'new-york-night\n' | diff -u - "$choice"
+
 printf '%s\n' "wallpaper selector tests passed"

@@ -16,6 +16,22 @@ assert p.frame(bar_id('left'))==(0,0,1920,40)
 assert p.scale==1.5
 print('PASS: actual Polybar heights 60 & 40, desktop',p.start,flush=True)
 
+# Examine Polybar itself, underneath the island. All fallback text must fit
+# between the rounded ends of the 192 x 32 clock, including on HiDPI.
+primary_bar = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(), p.bar)
+
+def date_span():
+    buf = Gdk.pixbuf_get_from_window(primary_bar, p.bounds.w//2-180, 0, 360, 54)
+    data = buf.get_pixels()
+    step = buf.get_n_channels()
+    return [i % buf.get_rowstride() // step - 180 for i in range(0, len(data), step)
+            if max(data[i:i+3]) > 100]
+
+until(date_span, 4)
+span = date_span()
+assert min(span) >= -120 and max(span) < 120, (min(span), max(span))
+print('PASS: fallback date stays clear of both clock corners', min(span), max(span))
+
 def capture(name,x,y,w,h):
     # A full 5760x2160 software GLX frame may take longer than a popup animation.
     if name in ('launcher','calendar','music','preview') or name.startswith(('notification-', 'center-')):

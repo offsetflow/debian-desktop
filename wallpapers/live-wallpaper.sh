@@ -3,16 +3,19 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 STATE_DIR=${XDG_STATE_HOME:-"$HOME/.local/state"}/debian-desktop
 RUNTIME_DIR=${XDG_RUNTIME_DIR:-"$STATE_DIR"}/debian-desktop-wallpaper
-wallpaper=los-angeles-night
+# 旧版选择器在 stop 前也检查第一行，保留上次内置壁纸供旧会话和回滚使用。
+preset=los-angeles-night
+custom=
 if [ -r "$STATE_DIR/live-wallpaper" ]; then
-    IFS= read -r wallpaper <"$STATE_DIR/live-wallpaper" || true
+    {
+        IFS= read -r preset || true
+        IFS= read -r custom || true
+    } <"$STATE_DIR/live-wallpaper"
 fi
-wallpaper=${2:-$wallpaper}
-case "$wallpaper" in
+case "$preset" in
     los-angeles-night|new-york-night) ;;
-    *) printf 'live-wallpaper: unknown wallpaper: %s\n' "$wallpaper" >&2; exit 2 ;;
+    *) preset=los-angeles-night ;;
 esac
-VIDEO=${XDG_DATA_HOME:-"$HOME/.local/share"}/debian-desktop/wallpapers/$wallpaper.mp4
 mkdir -p "$STATE_DIR" "$RUNTIME_DIR"
 # flock 保证重复启动时只保留一个播放器；锁随进程退出自动释放。
 case "${1:-start}" in
@@ -41,6 +44,11 @@ PY
         "$SCRIPT_DIR/set-wallpaper.sh"
         ;;
     start|on)
+        wallpaper=${2:-${custom:-$preset}}
+        case "$wallpaper" in
+            *[!a-zA-Z0-9_-]*) printf 'live-wallpaper: invalid video name\n' >&2; exit 2 ;;
+        esac
+        VIDEO=${XDG_DATA_HOME:-"$HOME/.local/share"}/debian-desktop/wallpapers/$wallpaper.mp4
         if [ -z "${DISPLAY:-}" ] || [ ! -f "$VIDEO" ]; then
             if [ "${1:-start}" = on ]; then
                 printf 'live-wallpaper: requires DISPLAY and video: %s\n' "$VIDEO" >&2
@@ -55,12 +63,18 @@ PY
             exit 1
         fi
         if [ "${1:-start}" = on ]; then
+            case "$wallpaper" in
+                los-angeles-night|new-york-night) printf '%s\n' "$wallpaper" ;;
+                *) printf '%s\n' "$preset" "$wallpaper" ;;
+            esac >"$STATE_DIR/live-wallpaper"
             printf 'live\n' >"$STATE_DIR/wallpaper-mode"
-            printf '%s\n' "$wallpaper" >"$STATE_DIR/live-wallpaper"
         fi
         # 每个显示器单独填充，避免双屏把视频裁切成狭长画面。
         xrandr --listmonitors | awk 'NR > 1 {gsub(/\/[0-9]+/, "", $3); print $3}' |
         while IFS= read -r geometry; do
+            # 有匹配分辨率的副本时，避免小屏也解码 4K 视频。
+            video=${VIDEO%.mp4}.${geometry%%[+-]*}.mp4
+            [ -s "$video" ] || video=$VIDEO
             # 子进程继承锁，直到 xwinwrap 与 mpv 完全退出。
             unit=$(systemd-escape "debian-desktop-wallpaper-$geometry")
             if systemctl --user is-active --quiet "$unit"; then
@@ -76,10 +90,11 @@ PY
                 --property="StandardError=append:$RUNTIME_DIR/$geometry.log" \
                 flock -n "$RUNTIME_DIR/$geometry.lock" "$XWINWRAP" -ov -ni -b -nf -g "$geometry" -- \
                 mpv --no-config -wid WID --no-audio --loop-file=inf \
-                --hwdec=auto --panscan=1 --no-osc --no-input-default-bindings \
-                --input-ipc-server="$RUNTIME_DIR/$geometry.sock" "$VIDEO" \
+                --gpu-api=opengl --hwdec=auto --hwdec-extra-frames=1 --swapchain-depth=2 \
+                --panscan=1 --no-osc --no-input-default-bindings --quiet \
+                --input-ipc-server="$RUNTIME_DIR/$geometry.sock" "$video" \
                 </dev/null
         done
         ;;
-    *) printf 'Usage: %s [on|off|start|stop] [los-angeles-night|new-york-night]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [on|off|start|stop] [video-name]\n' "$0" >&2; exit 2 ;;
 esac

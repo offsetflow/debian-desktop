@@ -6,7 +6,7 @@ mode=${1:-details}
 case $mode in
     release|hidpi|lock-hidpi|apps|portal|quit|transfer|brightness|hub|chrome|benchmark) size=5760x2160 ;;
     dual|lock-dual) size=2560x800 ;;
-    motion|details|stress|glow|opening|meter|panels|hub_motion|lock|sleep|fallback|grid|cava) size=1280x800 ;;
+    motion|details|stress|glow|opening|meter|panels|island|hub_motion|lock|sleep|fallback|grid|cava) size=1280x800 ;;
     *) echo 'unknown test mode' >&2;exit 2 ;;
 esac
 if [[ ${2:-} != isolated ]]; then
@@ -59,6 +59,9 @@ trap cleanup EXIT
 mkdir -p "$tmp"/{.runtime,.cache,.config,.local/bin}
 export HOME="$tmp" SHELL=/bin/sh XDG_RUNTIME_DIR="$tmp/.runtime" XDG_CONFIG_HOME="$tmp/.config"
 export XDG_CACHE_HOME="$tmp/.cache" XDG_STATE_HOME="$tmp/.local/state" XDG_DATA_HOME="$tmp/.local/share"
+if [[ $mode == island ]]; then
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system-bus" PULSE_SERVER="unix:$tmp/no-pulse"
+fi
 # Nothing here may change real displays, device levels, DBus activation or input methods.
 for f in "$tmp"/.local/bin/{dbus-update-activation-environment,fcitx5,fcitx5-remote,flameshot,xss-lock}; do
     printf '#!/bin/sh\nexit 0\n' >"$f"

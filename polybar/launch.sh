@@ -33,6 +33,10 @@ printf '%s\n' "$monitors" | while IFS= read -r line; do
     mode=$(printf '%s' "$line" | awk -F'[: +]+' '{print $2}')
     (
         export DESKTOP_SCALE=1
+        # Keep the fallback date inside the opaque centre of the island.
+        if [ "$monitor" = "$primary" ]; then
+            export BAR_DATE_FORMAT='%m-%d'
+        fi
         case "$(/usr/bin/python3 -B "$DESKTOP_BAR/../x11/scale_policy.py" "$mode")" in
             2)
                 export DESKTOP_SCALE=1.5 BAR_HEIGHT=54px BAR_BORDER_BOTTOM_SIZE=6px

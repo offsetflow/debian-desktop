@@ -25,7 +25,7 @@ class Hub(Surface):
         super().__init__('Hub')
         self.panel = panel
         self.areas = dict(outputs())
-        self.controls = Controls(self.controls_changed, self.notify)
+        self.controls = Controls(self.controls_changed, self.notify, panel)
         self.lists = Lists(self.list_changed, self.notify, self.dismiss)
         self.controls.radio_changed = self.radio_changed
         self.walls = Walls(self.wall_changed, self.notify)

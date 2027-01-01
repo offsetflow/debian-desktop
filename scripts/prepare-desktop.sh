@@ -50,10 +50,11 @@ desktop_runtime=(
     ffmpeg
     # 锁屏用 FFmpeg 合成 SVG 图层，中文时间由 i3lock-color 实时绘制。
     librsvg2-2
-    # 动态壁纸视频播放；xwinwrap 的进程锁由 util-linux 提供。
+    # 动态壁纸视频播放。
     mpv
     # python3 用于通过 mpv IPC 精确停止壁纸，不影响其他视频播放器。
     python3
+    # flock 保护动态壁纸进程，setsid 隔离顶栏重启时发出的信号，避免误关保持唤醒。
     util-linux
     # KVM 切回时用 pgrep 查找本会话的锁屏进程，解锁后再交接外屏焦点。
     procps

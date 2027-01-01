@@ -140,6 +140,8 @@ typedef struct session {
 	ev_timer unredir_timer;
 	/// Use an ev_timer callback for drawing
 	ev_timer draw_timer;
+	/// A cold split close is waiting for dwm to publish the new layout.
+	bool waiting_for_tile;
 	/// Polls, shortly after a vblank, for the last frame to finish, so that a frame
 	/// finishing a fraction of a millisecond after the vblank event doesn't cost a
 	/// whole refresh.
@@ -154,6 +156,8 @@ typedef struct session {
 	ev_signal usr1_signal;
 	/// Signal handler for SIGINT
 	ev_signal int_signal;
+	/// Graceful shutdown on desktop component reload.
+	ev_signal term_signal;
 
 	// === Backend related ===
 	/// backend data

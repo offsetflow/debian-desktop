@@ -54,14 +54,17 @@ def wallpaper():
 
     def choice(name):
         path = state/name
-        return path.read_text().split('\n', 1)[0] if path.is_file() else ''
+        lines = path.read_text().split('\n', 2) if path.is_file() else ['']
+        if name == 'live-wallpaper' and len(lines) > 1 and lines[1]:
+            return lines[1]
+        return lines[0]
 
     default = build.ROOT/'wallpapers/wallhaven-o5zmwm_1920x1080.png'
     if not default.is_file() or not default.stat().st_size or not os.access(default, os.R_OK):
         return 'FAIL', '默认壁纸缺失或不可读'
     if choice('wallpaper-mode') == 'live':
         name = choice('live-wallpaper') or 'los-angeles-night'
-        if name not in ('los-angeles-night', 'new-york-night'):
+        if not re.fullmatch(r'[a-zA-Z0-9_-]+', name):
             return 'WARN', '动态壁纸选择无效'
         selected = wallpapers.gallery_dir()/(name+'.mp4')
     else:

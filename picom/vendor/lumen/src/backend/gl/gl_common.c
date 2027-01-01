@@ -468,11 +468,8 @@ gl_blit_inner(struct gl_data *gd, GLuint target_fbo, int nrects, int nvertices,
 	// Drawing without shades lights everything as is.
 	glVertexAttrib1f(vert_in_shade_loc, 1.0F);
 
-	// Invalidate buffer data
-	glBufferData(GL_ARRAY_BUFFER, vert_attribs->stride * nvertices, NULL, GL_STREAM_DRAW);
-	glBufferData(GL_ELEMENT_ARRAY_BUFFER, (long)sizeof(*indices) * nrects * 6, NULL,
-	             GL_STREAM_DRAW);
-
+	// Each draw replaces both stores before use. Avoid a second allocation
+	// of the full particle mesh just to discard it here.
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	glBindVertexArray(0);
@@ -601,7 +598,7 @@ static void gl_blit_uniforms(struct gl_data *gd, const struct backend_blit_args 
 	                                    .tu = {mask_texture, mask_sampler}},
 	    [UNIFORM_MASK_OFFSET_LOC]    = {.type = GL_FLOAT_VEC2, .f2 = {0.0F, 0.0F}},
 	    [UNIFORM_MASK_INVERTED_LOC]  = {.type = GL_INT, .i = 0},
-	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = 0.0F},
+	    [UNIFORM_MASK_CORNER_RADIUS_LOC] = {.type = GL_FLOAT, .f = -1.0F},
 	};
 	// clang-format on
 

@@ -16,26 +16,29 @@ SIZE = 46
 
 
 class Corner(Surface):
-    def __init__(self, right, bottom):
+    def __init__(self, right, bottom, scale):
         super().__init__('Focus', passive=True)
         self.right, self.bottom = right, bottom
-        self.alpha = 0
+        self.scale = scale
+        self.park()
 
-    def place(self, rect, scale, alpha):
-        side = SIZE * scale
+    def park(self):
+        # Keep the native pixmap mapped at a fixed size. show_box queues
+        # a transparent repaint even when a cue is interrupted mid-flight.
+        side = SIZE * self.scale
+        self.alpha = 0
+        self.show_box(Box(-side-1, -side-1, side, side))
+
+    def place(self, rect, alpha):
+        side = SIZE * self.scale
         x, y, w, h = rect
         box = Box(round(x + self.right*(w-side)), round(y + self.bottom*(h-side)), side, side)
-        self.scale = scale
-        repaint = self.alpha != alpha
-        self.alpha = alpha
-        if not self.get_visible() or self.box[2:] != box[2:]:
-            self.show_box(box)
-        else:
-            if self.box != box:
-                self.box = box
-                self.move(box.x, box.y)
-            if repaint:
-                self.queue_draw()
+        if self.box != box:
+            self.box = box
+            self.move(box.x, box.y)
+        if self.alpha != alpha:
+            self.alpha = alpha
+            self.queue_draw()
 
     def render(self, cr, w, h):
         if self.right:
@@ -63,8 +66,17 @@ class Focus:
         self.areas = list(dict(outputs()).values())
         self.active = panel.first(ACTIVE)
         self.corners = []
+        self.groups = {}
         self.pending = self.tick = self.timer = None
         self.area = self.target = None
+        if supported() and not self.blocked():
+            for area in self.areas:
+                self.group(output_scale(area.w, area.h))
+
+    def group(self, scale):
+        if scale not in self.groups:
+            self.groups[scale] = [Corner(i%2, i//2, scale) for i in range(4)]
+        return self.groups[scale]
 
     def schedule(self):
         # dwm can delete and restore the active property during a single
@@ -114,14 +126,13 @@ class Focus:
         if area == self.area:
             origin, alpha = self.sample(now)
         else:
-            # A remapped GtkWindow can keep the previous monitor's coordinates
-            # during a resize. Map fresh corners at the destination DPI.
             self.hide()
             origin, alpha = rect, 0
         self.start, self.origin, self.alpha = now, origin, alpha
-        self.target, self.area, self.scale = rect, area, scale
-        if not self.corners:
-            self.corners = [Corner(i%2, i//2) for i in range(4)]
+        self.target, self.area = rect, area
+        self.corners = self.group(scale)
+        for corner in self.corners:
+            corner.get_window().raise_()
         self.paint(now)
         if self.timer:
             GLib.source_remove(self.timer)
@@ -132,7 +143,7 @@ class Focus:
     def paint(self, now):
         rect, alpha = self.sample(now)
         for corner in self.corners:
-            corner.place(rect, self.scale, alpha)
+            corner.place(rect, alpha)
 
     def fade(self):
         self.timer = None
@@ -160,8 +171,8 @@ class Focus:
             GLib.source_remove(self.timer)
         self.tick = self.timer = None
         for corner in self.corners:
-            corner.destroy()
-        self.corners.clear()
+            corner.park()
+        self.corners = []
 
     def dismiss(self):
         if self.pending:
@@ -178,3 +189,7 @@ class Focus:
 
     def close(self):
         self.dismiss()
+        for group in self.groups.values():
+            for corner in group:
+                corner.destroy()
+        self.groups.clear()

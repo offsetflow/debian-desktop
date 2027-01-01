@@ -14,18 +14,19 @@ class Tracking(unittest.TestCase):
         self.panel = Mock()
         self.panel.first.return_value = 1
         self.screen = Box(0, 0, 1920, 1080)
+        self.other = Box(1920, 0, 3840, 2160)
         self.a = Box(5, 45, 900, 1030)
         self.b = Box(910, 45, 1005, 1030)
         self.blocked = Mock(return_value=False)
         self.clock = Mock(monotonic=Mock(return_value=0))
         self.loop = Mock()
         stubs = patch.multiple(focus, GLib=self.loop, time=self.clock,
+                               outputs=lambda: [('a', self.screen), ('b', self.other)],
                                Corner=Mock(side_effect=lambda *_: Mock()),
                                supported=Mock(return_value=True))
         stubs.start()
         self.addCleanup(stubs.stop)
         self.track = focus.Focus(self.panel, self.blocked)
-        self.track.areas = [self.screen]
         self.addCleanup(self.track.close)
 
     def test_retarget_and_idle(self):
@@ -52,11 +53,30 @@ class Tracking(unittest.TestCase):
         self.assertIsNone(self.track.tick)
         self.assertFalse(self.track.corners)
         for corner in outgoing:
-            corner.destroy.assert_called_once()
-        other = Box(1920, 0, 3840, 2160)
+            corner.park.assert_called_once()
+            corner.destroy.assert_not_called()
+        other = self.other
         self.track.follow(other, other, 2)
         self.assertEqual(self.track.origin, other)
         self.assertEqual(self.track.alpha, 0)
+
+    def test_reuse_per_scale_and_release_on_close(self):
+        self.assertEqual(focus.Corner.call_count, 8)
+        self.track.follow(self.a, self.screen, 1)
+        first = self.track.corners
+        self.track.follow(self.other, self.other, 2)
+        second = self.track.corners
+        self.assertIsNot(first, second)
+        self.track.invalidate()
+        self.track.follow(self.b, self.screen, 1)
+        self.assertIs(self.track.corners, first)
+        self.assertEqual(focus.Corner.call_count, 8)
+        for corner in first:
+            self.assertEqual(corner.get_window().raise_.call_count, 2)
+        self.track.close()
+        self.assertFalse(self.track.groups)
+        for corner in first + second:
+            corner.destroy.assert_called_once()
 
     def test_suppress_repeated_focus_and_ineligible_clients(self):
         self.track.schedule()

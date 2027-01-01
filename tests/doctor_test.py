@@ -234,6 +234,22 @@ class Doctor(unittest.TestCase):
             path.write_bytes(b'a')
             self.assertEqual(doctor.gallery()[0], 'OK')
 
+    def test_live_wallpaper_uses_personal_video_when_present(self):
+        state = self.local/'state/debian-desktop'
+        state.mkdir(parents=True)
+        (state/'wallpaper-mode').write_text('live\n')
+        choice = state/'live-wallpaper'
+        folder = wallpapers.gallery_dir()
+        folder.mkdir(parents=True)
+        (folder/'city-4k.mp4').write_bytes(b'video')
+        choice.write_text('new-york-night\ncity-4k\n')
+        self.assertEqual(doctor.wallpaper()[0], 'OK')
+        choice.write_text('new-york-night\n')
+        self.assertEqual(doctor.wallpaper()[0], 'WARN')
+        (folder.parent/'outside.mp4').write_bytes(b'video')
+        choice.write_text('new-york-night\n../outside\n')
+        self.assertEqual(doctor.wallpaper()[0], 'WARN')
+
     def test_refresh_scaling_and_read_only_gamma(self):
         outputs, rates = x11.monitors.parse_with_rates(DUAL)
         active = list(outputs.values())

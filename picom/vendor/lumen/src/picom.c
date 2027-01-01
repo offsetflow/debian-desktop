@@ -177,6 +177,39 @@ static void start_render_done_poll(session_t *ps) {
 	ev_timer_start(ps->loop, &ps->render_done_timer);
 }
 
+void schedule_render(session_t *ps, bool triggered_by_vblank);
+
+// UnmapNotify can wake us before dwm has resized the remaining tile. On
+// an idle desktop, allow the two events to share the first frame. Continue
+// processing X events, and never postpone an animation already in progress.
+void queue_tile_close(session_t *ps) {
+	if (!ps->vblank_scheduler || !(ps->drivers & DRIVER_NVIDIA) || ps->fade_time ||
+	    ps->waiting_for_tile || !ev_is_active(&ps->draw_timer)) {
+		return;
+	}
+	vblank_scheduler_prefetch(ps->vblank_scheduler);
+	ps->waiting_for_tile = true;
+	ev_timer_stop(ps->loop, &ps->draw_timer);
+	ev_timer_set(&ps->draw_timer, 0.002, 0);
+	ev_timer_start(ps->loop, &ps->draw_timer);
+}
+
+// The first restored tile needs a new pixmap and a full-size copy. When
+// the previous submission finishes early, use that slack for the resize.
+// Keep the scheduled vblank as a fallback and let swap interval pace output.
+void prepare_tile_restore(session_t *ps) {
+	if (ps->waiting_for_tile) {
+		ps->waiting_for_tile = false;
+		ev_timer_stop(ps->loop, &ps->draw_timer);
+		schedule_render(ps, false);
+		return;
+	}
+	if (ps->backend_busy && ps->render_queued && (ps->drivers & DRIVER_NVIDIA) &&
+	    ps->o.vsync && !ev_is_active(&ps->draw_timer)) {
+		start_render_done_poll(ps);
+	}
+}
+
 enum vblank_callback_action check_render_finish(struct vblank_event *e attr_unused, void *ud) {
 	auto ps = (session_t *)ud;
 	if (!ps->backend_busy) {
@@ -258,8 +291,6 @@ collect_vblank_interval_statistics(struct vblank_event *e, void *ud) {
 	return VBLANK_CALLBACK_DONE;
 }
 
-void schedule_render(session_t *ps, bool triggered_by_vblank);
-
 /// vblank callback scheduled by schedule_render, when a render is ongoing.
 ///
 /// Check if previously queued render has finished, and reschedule render if it has.
@@ -289,7 +320,7 @@ enum vblank_callback_action reschedule_render_at_vblank(struct vblank_event *e, 
 	return VBLANK_CALLBACK_DONE;
 }
 
-/// Timer callback, started when a vblank found the last render unfinished.
+/// Bounded completion check for a pending restore or an unfinished frame.
 static void render_done_poll_callback(EV_P_ ev_timer *w, int revents attr_unused) {
 	session_t *ps = session_ptr(w, render_done_timer);
 	if (!ps->backend_busy) {
@@ -305,8 +336,7 @@ static void render_done_poll_callback(EV_P_ ev_timer *w, int revents attr_unused
 		return;
 	}
 	ev_timer_stop(EV_A_ w);
-	log_verbose("Last render finished %d us after the vblank",
-	            (ps->render_done_polls + 1) * (int)(RENDER_DONE_POLL_INTERVAL * 1e6));
+	log_verbose("Last render finished on completion check %d", ps->render_done_polls + 1);
 	if (ps->render_queued && !ev_is_active(&ps->draw_timer)) {
 		schedule_render(ps, false);
 	}
@@ -519,6 +549,7 @@ static void destroy_backend(session_t *ps) {
 		if (w == NULL) {
 			continue;
 		}
+		dwm_restore_visibility(ps, w);
 		// An unmapped window shouldn't have a pixmap, unless it has animation
 		// running. (`w->previous.state != w->state` means there might be
 		// animation but we haven't had a chance to start it because
@@ -1551,6 +1582,7 @@ static void unredirect(session_t *ps) {
 	// The vblank callbacks went with the scheduler, and the frame in flight with
 	// the backend.
 	ev_timer_stop(ps->loop, &ps->render_done_timer);
+	ps->waiting_for_tile = false;
 	ps->render_reschedule_pending = false;
 	ps->backend_busy = false;
 
@@ -1842,7 +1874,7 @@ static void reset_enable(EV_P_ ev_signal *w attr_unused, int revents attr_unused
 }
 
 static void exit_enable(EV_P attr_unused, ev_signal *w, int revents attr_unused) {
-	session_t *ps = session_ptr(w, int_signal);
+	session_t *ps = w->data;
 	log_info("picom is quitting...");
 	quit(ps);
 }
@@ -2364,6 +2396,11 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 		          draw_callback_enter_us - (int64_t)ps->next_render);
 	}
 
+	// Arm the first Present notification before window and pixmap updates.
+	// During continuous animation the next tick is already in flight.
+	if (ps->vblank_scheduler) {
+		vblank_scheduler_prefetch(ps->vblank_scheduler);
+	}
 	handle_pending_updates(ps, (double)delta_ms / 1000.0);
 	bool moving = dwm_update(ps, now_ms);
 	bool gliding = glide_update(ps, (double)delta_ms / 1000.0);
@@ -2508,13 +2545,18 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 				abort();
 			}
 			did_render = true;
-			// Lumen: keep a copy of what was drawn of windows that turn to
-			// dust, for when their client takes the contents away first
+			// Queue the closing animation's copies in the same GPU submission
+			// as the frame they represent. The first GL operation after a
+			// swap can otherwise block behind the next refresh on NVIDIA.
 			wm_stack_foreach(ps->wm, cursor) {
 				auto w = wm_ref_deref(cursor);
 				if (w != NULL) {
 					win_update_dust_snapshot(ps, w);
 				}
+			}
+			auto present = ps->backend_data->ops.present;
+			if (present && !present(ps->backend_data)) {
+				log_warn("Failed to present the frame");
 			}
 			if (ps->next_render > 0) {
 				log_verbose(
@@ -2562,7 +2604,9 @@ static void draw_callback_impl(EV_P_ session_t *ps, int revents attr_unused) {
 	} else {
 		ps->fade_time = 0L;
 	}
-	if (ps->vblank_scheduler && ps->backend_busy) {
+	// Animated frames already check completion in reschedule_render_at_vblank.
+	// A second callback can accumulate when the poll finishes after vblank.
+	if (ps->vblank_scheduler && ps->backend_busy && !animation) {
 		// Even if we might not want to render during next vblank, we want to keep
 		// `backend_busy` up to date, so when the next render comes, we can
 		// immediately know if we can render.
@@ -2577,6 +2621,7 @@ static void draw_callback(EV_P_ ev_timer *w, int revents) {
 	// function because it may be set and started there, e.g. when a custom
 	// animated shader is used.
 	ev_timer_stop(EV_A_ w);
+	ps->waiting_for_tile = false;
 	draw_callback_impl(EV_A_ ps, revents);
 
 	// Immediately start next frame if we are in benchmark mode.
@@ -3095,8 +3140,11 @@ static session_t *session_init(int argc, char **argv, Display *dpy,
 	// Set up SIGUSR1 signal handler to reset program
 	ev_signal_init(&ps->usr1_signal, reset_enable, SIGUSR1);
 	ev_signal_init(&ps->int_signal, exit_enable, SIGINT);
+	ev_signal_init(&ps->term_signal, exit_enable, SIGTERM);
+	ps->int_signal.data = ps->term_signal.data = ps;
 	ev_signal_start(ps->loop, &ps->usr1_signal);
 	ev_signal_start(ps->loop, &ps->int_signal);
+	ev_signal_start(ps->loop, &ps->term_signal);
 
 	// xcb can read multiple events from the socket when a request with reply is
 	// made.
@@ -3371,6 +3419,7 @@ static void session_destroy(session_t *ps) {
 	ev_prepare_stop(ps->loop, &ps->event_check);
 	ev_signal_stop(ps->loop, &ps->usr1_signal);
 	ev_signal_stop(ps->loop, &ps->int_signal);
+	ev_signal_stop(ps->loop, &ps->term_signal);
 
 	// The X connection could hold references to wm if there are pending async
 	// requests. Therefore the wm must be freed after the X connection.

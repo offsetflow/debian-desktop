@@ -39,6 +39,11 @@ static bool same_rect(pose_t a, pose_t b) {
 	return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 }
 
+static bool fills_area(pose_t p, struct ibox area) {
+	return p.x == area.origin.x && p.y == area.origin.y &&
+	       p.width == area.size.width && p.height == area.size.height;
+}
+
 static pose_t bounds(const struct win *w) {
 	return (pose_t){w->g.x, w->g.y, w->widthb, w->heightb, 1};
 }
@@ -55,7 +60,7 @@ static void transition(struct win *w, pose_t from, pose_t to, int64_t now,
                        int ms, bool clip, enum dwm_curve curve, const char *reason) {
 	struct dwm_motion *m = &w->dwm;
 	m->duration = ms;
-	m->start_ms = now;
+	m->start_ms = m->last_step_ms = now;
 	m->from = m->pose = from;
 	m->to = to;
 	m->clamp = clip;
@@ -69,6 +74,11 @@ static void advance(struct dwm_motion *m, int64_t now) {
 	if (m->duration == 0) {
 		return;
 	}
+	if (m->curve == DWM_SPLIT) {
+		int64_t step = now - m->last_step_ms;
+		m->start_ms += step - dwm_startup_step_ms(m->last_step_ms - m->start_ms, step);
+		m->last_step_ms = now;
+	}
 	double t = (double)(now - m->start_ms) / m->duration;
 	if (t >= 1) {
 		m->pose = m->to;
@@ -78,7 +88,11 @@ static void advance(struct dwm_motion *m, int64_t now) {
 	double s = 1 - t;
 	// Ease out, with a bounded rebound for resize and return to tiling.
 	double k = 1 - s*s*s;
-	if (m->curve == DWM_EXCHANGE || m->curve == DWM_OVERVIEW) {
+	if (m->curve == DWM_SPLIT) {
+		// A resize can spend its first frame waiting for a new client
+		// pixmap. Ease in as well as out to avoid a large initial jump.
+		k = t*t*(3 - 2*t);
+	} else if (m->curve == DWM_EXCHANGE || m->curve == DWM_OVERVIEW) {
 		// Give large changes in size a gentler start than a pure translation.
 		k = t + t*t*s;
 	} else if (m->curve == DWM_REBOUND) {
@@ -233,6 +247,10 @@ static void update_window(struct session *ps, struct win *w, int64_t now) {
 		} else if (!crossed && m->prev.kind == h.kind &&
 		           (h.kind == DWM_TILE || h.kind == DWM_GRID) && changed_slot(m->actual, box)) {
 			transition(w, m->pose, box, now, 240, true, DWM_EXCHANGE, "swap");
+		} else if (h.kind == m->prev.kind && ibox_eq(h.area, m->prev.area) &&
+		           (h.kind == DWM_TILE || h.kind == DWM_GRID) &&
+		           fills_area(m->actual, h.area) != fills_area(box, h.area)) {
+			transition(w, m->pose, box, now, 220, true, DWM_SPLIT, "split");
 		} else if (crossed || h.kind != DWM_FLOAT) {
 			int ms = crossed ? 210 : h.kind == DWM_GRID ? 220 :
 			         h.kind == DWM_MONOCLE ? 200 : 180;
@@ -316,6 +334,45 @@ static void update_style(struct session *ps, struct win *w, int64_t now) {
 	m->styled = styled;
 }
 
+// dwm parks clients outside the root without unmapping them. Chrome otherwise
+// keeps submitting full-size frames even while no output shows the window.
+// Only touch the hidden hint on transitions, preserving any preexisting state.
+static void set_parked(struct session *ps, struct win *w, bool parked) {
+	struct dwm_motion *m = &w->dwm;
+	if (m->parked == parked || w->state == WSTATE_DESTROYED) {
+		return;
+	}
+	m->parked = parked;
+	if (!parked && !m->added_hidden) {
+		return;
+	}
+	xcb_atom_t state = ps->atoms->a_NET_WM_STATE;
+	xcb_atom_t hidden = ps->atoms->a_NET_WM_STATE_HIDDEN;
+	auto p = x_get_prop(&ps->c, win_id(w), state, 256, XCB_ATOM_ATOM, 32);
+	unsigned i = 0;
+	while (i < p.nitems && p.atom[i] != hidden) {
+		i++;
+	}
+	if (parked && i == p.nitems && (!p.r || !p.r->bytes_after)) {
+		x_set_error_action_ignore(&ps->c, xcb_change_property(
+		    ps->c.c, XCB_PROP_MODE_APPEND, win_id(w), state, XCB_ATOM_ATOM, 32, 1, &hidden));
+		m->added_hidden = true;
+	} else if (!parked && i < p.nitems && !p.r->bytes_after) {
+		memmove(p.atom + i, p.atom + i + 1, (p.nitems - i - 1) * sizeof(hidden));
+		x_set_error_action_ignore(&ps->c, xcb_change_property(
+		    ps->c.c, XCB_PROP_MODE_REPLACE, win_id(w), state, XCB_ATOM_ATOM, 32,
+		    (uint32_t)p.nitems - 1, p.atom));
+	}
+	if (!parked) {
+		m->added_hidden = false;
+	}
+	free_winprop(&p);
+}
+
+void dwm_restore_visibility(struct session *ps, struct win *w) {
+	set_parked(ps, w, false);
+}
+
 bool dwm_update(struct session *ps, int64_t now) {
 	if (ps->accent_stale) {
 		winprop_t p = x_get_prop(&ps->c, ps->c.screen_info->root,
@@ -323,6 +380,14 @@ bool dwm_update(struct session *ps, int64_t now) {
 		ps->frame_accent = dwm_frame_color(dwm_parse_accent(p.ptr, (unsigned)p.nitems));
 		free_winprop(&p);
 		ps->accent_stale = false;
+	}
+	bool overview = false;
+	wm_stack_foreach(ps->wm, cursor) {
+		struct win *w = wm_ref_deref(cursor);
+		if (w && w->state == WSTATE_MAPPED && w->dwm.hint.kind == DWM_SHADE) {
+			overview = true;
+			break;
+		}
 	}
 	bool active = false;
 	wm_stack_foreach(ps->wm, cursor) {
@@ -334,6 +399,13 @@ bool dwm_update(struct session *ps, int64_t now) {
 		w->dwm.accent = ps->frame_accent;
 		update_style(ps, w, now);
 		update_window(ps, w, now);
+		// Keep the source live through the entire exit and during overview.
+		bool parked = !overview && (w->dwm.hint.flags & DWM_HIDDEN) &&
+		              !w->dwm.duration && w->state == WSTATE_MAPPED &&
+		              !w->a.override_redirect && w->g.x + w->widthb <= 0 &&
+		              w->class_general && (!strcasecmp(w->class_general, "Google-chrome") ||
+		                                   !strcasecmp(w->class_general, "Google-chrome-stable"));
+		set_parked(ps, w, parked);
 		active |= w->dwm.duration > 0 || w->dwm.fading;
 	}
 	return active;

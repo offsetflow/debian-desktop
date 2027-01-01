@@ -212,6 +212,8 @@ struct win {
 	int widthb, heightb;
 	/// Whether the window is bounding-shaped.
 	bool bounding_shaped;
+	/// The server confirmed a default bounding shape since the last ShapeNotify.
+	bool rectangular_shape_known;
 	/// Whether the window just have rounded corners.
 	bool rounded_corners;
 	/// Whether this window is to be painted.
@@ -332,6 +334,9 @@ struct win {
 	/// "safe" and the other becomes the live one (Lumen)
 	image_handle dust_snapshot[2];
 	ivec2 dust_snapshot_size[2];
+	/// Detached storage for this tile's next restore. Never used as a source.
+	image_handle dust_spare;
+	ivec2 dust_spare_size;
 	/// When each was last copied into, and when the live one became live
 	int64_t dust_snapshot_ms[2];
 	int64_t dust_live_since_ms;

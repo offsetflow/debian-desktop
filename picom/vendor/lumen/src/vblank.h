@@ -32,6 +32,9 @@ enum vblank_callback_action {
 typedef enum vblank_callback_action (*vblank_callback_t)(struct vblank_event *event,
                                                          void *user_data);
 
+/// Request one tick in advance when restarting Present after an idle period.
+void vblank_scheduler_prefetch(struct vblank_scheduler *self);
+
 /// Schedule a vblank event.
 ///
 /// Schedule for `cb` to be called when the current vblank ends. If this is called

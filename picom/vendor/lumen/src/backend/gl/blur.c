@@ -47,12 +47,9 @@ static bool gl_kernel_blur(double opacity, struct gl_blur_context *bctx,
                            const struct backend_mask_image *mask, const GLuint vao[2],
                            const int vao_nelems[2], struct gl_texture *source,
                            GLuint blur_sampler, GLuint target_fbo, GLuint default_mask) {
-	int curr = 0;
 	for (int i = 0; i < bctx->npasses; ++i) {
 		auto p = &bctx->blur_shader[i];
 		assert(p->prog);
-
-		assert(bctx->blur_textures[curr]);
 
 		// The origin to use when sampling from the source texture
 		GLint tex_width, tex_height;
@@ -63,7 +60,9 @@ static bool gl_kernel_blur(double opacity, struct gl_blur_context *bctx,
 			tex_width = source->width;
 			tex_height = source->height;
 		} else {
+			int curr = (i - 1) % 2;
 			src_texture = bctx->blur_textures[curr];
+			assert(src_texture);
 			auto src_size = bctx->texture_sizes[curr];
 			tex_width = src_size.width;
 			tex_height = src_size.height;
@@ -86,14 +85,15 @@ static bool gl_kernel_blur(double opacity, struct gl_blur_context *bctx,
 		glUniform1i(UNIFORM_MASK_TEX_LOC, 1);
 		glUniform2f(UNIFORM_MASK_OFFSET_LOC, 0.0F, 0.0F);
 		glUniform1i(UNIFORM_MASK_INVERTED_LOC, 0);
-		glUniform1f(UNIFORM_MASK_CORNER_RADIUS_LOC, 0.0F);
+		glUniform1f(UNIFORM_MASK_CORNER_RADIUS_LOC, -1.0F);
 
 		// The number of indices in the selected vertex array
 		GLsizei nelems;
 
 		if (i < bctx->npasses - 1) {
+			int next = i % 2;
 			assert(bctx->blur_fbos[0]);
-			assert(bctx->blur_textures[!curr]);
+			assert(bctx->blur_textures[next]);
 
 			// not last pass, draw into framebuffer, with resized regions
 			glBindVertexArray(vao[1]);
@@ -101,7 +101,7 @@ static bool gl_kernel_blur(double opacity, struct gl_blur_context *bctx,
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, bctx->blur_fbos[0]);
 
 			glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-			                       GL_TEXTURE_2D, bctx->blur_textures[!curr], 0);
+			                       GL_TEXTURE_2D, bctx->blur_textures[next], 0);
 			glDrawBuffer(GL_COLOR_ATTACHMENT0);
 			if (!gl_check_fb_complete(GL_FRAMEBUFFER)) {
 				return false;
@@ -130,11 +130,6 @@ static bool gl_kernel_blur(double opacity, struct gl_blur_context *bctx,
 		}
 
 		glDrawElements(GL_TRIANGLES, nelems, GL_UNSIGNED_INT, NULL);
-
-		// XXX use multiple draw calls is probably going to be slow than
-		//     just simply blur the whole area.
-
-		curr = !curr;
 	}
 
 	return true;
@@ -208,7 +203,7 @@ bool gl_dual_kawase_blur(double opacity, struct gl_blur_context *bctx,
 	glUniform1i(UNIFORM_MASK_TEX_LOC, 1);
 	glUniform2f(UNIFORM_MASK_OFFSET_LOC, 0.0F, 0.0F);
 	glUniform1i(UNIFORM_MASK_INVERTED_LOC, 0);
-	glUniform1f(UNIFORM_MASK_CORNER_RADIUS_LOC, 0.0F);
+	glUniform1f(UNIFORM_MASK_CORNER_RADIUS_LOC, -1.0F);
 	glUniform1f(UNIFORM_OPACITY_LOC, 1.0F);
 
 	for (int i = iterations - 1; i >= 0; --i) {
@@ -408,21 +403,7 @@ bool gl_blur(struct backend_base *base, ivec2 origin, image_handle target_,
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, 0);
 
-	// Invalidate buffer data
-	glBindBuffer(GL_ARRAY_BUFFER, gd->buffer_objects[0]);
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gd->buffer_objects[1]);
-	glBufferData(GL_ARRAY_BUFFER, (long)sizeof(*coord) * nrects * 16, NULL, GL_STREAM_DRAW);
-	glBufferData(GL_ELEMENT_ARRAY_BUFFER, (long)sizeof(*indices) * nrects * 6, NULL,
-	             GL_STREAM_DRAW);
-	glBindBuffer(GL_ARRAY_BUFFER, gd->buffer_objects[2]);
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gd->buffer_objects[3]);
-	glBufferData(GL_ARRAY_BUFFER, (long)sizeof(*coord_resized) * nrects_resized * 16,
-	             NULL, GL_STREAM_DRAW);
-	glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-	             (long)sizeof(*indices_resized) * nrects_resized * 6, NULL,
-	             GL_STREAM_DRAW);
-
-	// Cleanup vertex array states
+	// The next pass uploads complete buffers before drawing.
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	glBindVertexArray(0);
@@ -497,8 +478,9 @@ bool gl_create_kernel_blur_context(void *blur_context, GLfloat *projection,
 		return true;
 	}
 
-	// Specify required textures and FBOs
-	ctx->blur_texture_count = 2;
+	// The first pass reads the source and the last writes the target.
+	// Two-pass Gaussian shadows only need one intermediate texture.
+	ctx->blur_texture_count = nkernels > 2 ? 2 : 1;
 	ctx->blur_fbo_count = 1;
 
 	ctx->blur_shader = ccalloc(max2(2, nkernels), struct gl_shader);

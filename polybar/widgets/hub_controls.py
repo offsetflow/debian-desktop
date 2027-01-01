@@ -122,17 +122,22 @@ def suspend_screensaver():
 
 
 class Controls:
-    def __init__(self, changed, notify):
+    def __init__(self, changed, notify, session):
         self.changed, self.notify = changed, notify
+        self.session = session
         self.radio_changed = lambda kind: None
         self.audio_delta = 0
         self.audio_dirty = False
         self.monitor = self.inhibitor = None
         self.resume_screensaver = None
+        self.awake_failed = False
         self.closed = False
         self.values = dict.fromkeys(LABELS)
         self.values.update(muted=False, awake=False)
         self.actual, self.pending, self.busy = {}, {}, set()
+        # Reacquire both inhibitors on bar replacement, before opening the hub.
+        if session.awake_requested:
+            self.enable_awake()
 
     def key(self, kind):
         return kind, self.monitor if kind == 'brightness' else None
@@ -141,6 +146,9 @@ class Controls:
         if self.closed or not monitor or monitor == self.monitor:
             return
         self.monitor = monitor
+        if self.awake_failed:
+            self.awake_failed = False
+            self.notify('无法保持唤醒')
         for kind in LABELS:
             key = self.key(kind)
             if key not in self.busy:
@@ -289,30 +297,45 @@ class Controls:
         if self.inhibitor:
             self.release()
         else:
-            # Inhibit only logind's idle action. Manual suspend, lock shortcuts
-            # and lid switches retain their normal behaviour.
-            flags = Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
-            try:
-                self.resume_screensaver = suspend_screensaver()
-                self.inhibitor = Gio.Subprocess.new(
-                    ['systemd-inhibit', '--what=idle', '--mode=block', '--who=Lumen',
-                     '--why=保持唤醒', '/bin/cat'], flags)
-                self.inhibitor.wait_async(None, self.exited)
-                self.values['awake'] = True
-            except (OSError, AttributeError, GLib.Error):
-                self.release()
-                self.notify('无法保持唤醒')
+            self.enable_awake()
         self.changed()
+
+    def enable_awake(self):
+        # Inhibit only logind's idle action. Manual suspend, lock shortcuts
+        # and lid switches retain their normal behaviour.
+        flags = Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+        try:
+            self.resume_screensaver = suspend_screensaver()
+            # Polybar sends SIGTERM to its script's process group on restart.
+            # Let the pipe close the helper so its exit can't race close().
+            self.inhibitor = Gio.Subprocess.new(
+                ['setsid', 'systemd-inhibit', '--what=idle', '--mode=block', '--who=Lumen',
+                 '--why=保持唤醒', '/bin/cat'], flags)
+            self.inhibitor.wait_async(None, self.exited)
+            self.values['awake'] = True
+            self.session.awake_requested = True
+        except (OSError, AttributeError, GLib.Error):
+            self.awake_error()
 
     def exited(self, proc, result):
         proc.wait_finish(result)
         if proc is self.inhibitor:
-            self.release()
+            self.awake_error()
             if self.monitor:
-                self.notify('无法保持唤醒')
                 self.changed()
 
+    def awake_error(self):
+        self.release()
+        if self.monitor:
+            self.notify('无法保持唤醒')
+        else:
+            self.awake_failed = True
+
     def release(self):
+        # An explicit off or a failed start cancels the request. A departing
+        # panel only releases its own resources for the replacement to reacquire.
+        if not self.closed:
+            self.session.awake_requested = False
         if self.resume_screensaver:
             self.resume_screensaver()
             self.resume_screensaver = None

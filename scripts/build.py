@@ -28,7 +28,7 @@ LOGIN = DESKTOP/'x11/xinitrc'
 # Only tracked session files belong in a release. Personal launchers, caches,
 # the application index and the wallpaper collection stay outside the prefix.
 RUNTIME = ('x11/xinitrc', 'x11/*.sh', 'x11/*.py', 'x11/*.vmoptions',
-           'picom/launch.sh', 'picom/picom.conf', 'dunst/launch.sh', 'dunst/dunstrc',
+           'picom/launch.sh', 'picom/picom.conf', 'picom/chatgpt.glsl', 'dunst/launch.sh', 'dunst/dunstrc',
            'polybar/*.sh', 'polybar/*.py', 'polybar/config.ini', 'polybar/fonts/meter.conf',
            'polybar/fonts/meter-fonts/*.ttf', 'fcitx5/launch.sh', 'cava/config', 'cava/start',
            'lockscreen/lock.sh', 'lockscreen/background.py', 'wallpapers/set-wallpaper.sh',

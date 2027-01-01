@@ -19,11 +19,12 @@ class Player(Surface):
     def __init__(self,panel,bus):
         super().__init__('Player')
         self.panel, self.bus = panel,bus
-        self.name = self.art = self.pixbuf = self.timer = self.seek = None
+        self.name = self.art = self.cover = self.timer = self.seek = None
         self.highlight = -1
         self.info = {}
         self.request = 0
         self.controls = (162,217,272)
+        self.observer = None
         self.connect('button-press-event',self.press)
         self.connect('button-release-event',self.release)
         self.connect('motion-notify-event',self.motion)
@@ -43,10 +44,14 @@ class Player(Surface):
             GLib.source_remove(self.timer)
             self.timer = None
         self.hide()
-        self.request += 1
-        self.name = self.art = self.pixbuf = self.seek = None
-        self.info = {}
         self.highlight = -1
+        self.seek = None
+        if self.observer:
+            # The island still needs the active track after the popup closes.
+            return
+        self.request += 1
+        self.name = self.art = self.cover = self.seek = None
+        self.info = {}
 
     def tick(self):
         x,y = pointer()
@@ -61,14 +66,17 @@ class Player(Surface):
         return True
 
     def update(self,name):
-        if not self.get_visible():
+        if not (self.observer or self.get_visible()):
             return
         self.request += 1
         if self.name != name:
             self.name = name
             self.info = {}
-            self.pixbuf = self.art = self.seek = None
-            self.queue_draw()
+            self.cover = self.art = self.seek = None
+            if self.get_visible():
+                self.queue_draw()
+            if not name and self.observer:
+                self.observer()
         if name:
             self.bus.call(name,PATH,PROPS,'GetAll',GLib.Variant('(s)',(PLAYER,)),None,
                           Gio.DBusCallFlags.NO_AUTO_START,800,None,self.got_props,self.request)
@@ -78,24 +86,34 @@ class Player(Surface):
             props = bus.call_finish(result).unpack()[0]
         except GLib.Error:
             props = {}
-        if request != self.request or not self.get_visible():
+        if request != self.request or not (self.observer or self.get_visible()):
             return
         if self.metadata.get('mpris:trackid') != props.get('Metadata',{}).get('mpris:trackid'):
             self.seek = None
+        first_update = not self.info
         self.info = props
         self.at = time.monotonic()
         art = self.metadata.get('mpris:artUrl')
-        if art != self.art:
+        art_changed = art != self.art
+        if art_changed:
             self.art = art
-            self.pixbuf = None
+            self.cover = None
             if isinstance(art,str) and len(art)<=2048:
                 cover.load(art,self.got_art)
-        self.queue_draw()
+        if self.get_visible():
+            self.queue_draw()
+        if self.observer:
+            self.observer(first_update or art_changed)
 
     def got_art(self,uri,pixbuf):
-        if uri==self.art and self.get_visible():
-            self.pixbuf = pixbuf
-            self.queue_draw()
+        if uri==self.art and (self.observer or self.get_visible()):
+            # Both player views can paint the same converted cover for every
+            # frame of a transition, including the HiDPI sizes.
+            self.cover = Gdk.cairo_surface_create_from_pixbuf(pixbuf,1,None) if pixbuf else None
+            if self.get_visible():
+                self.queue_draw()
+            if self.observer:
+                self.observer()
         return False
 
     @property
@@ -170,10 +188,14 @@ class Player(Surface):
         if self.seek is not None and e.button==1:
             if self.enabled(3):
                 self.seek_at(e.x)
-                us = min(int(self.length*1e6)-1,int(self.seek*1e6))
-                self.call('SetPosition',GLib.Variant('(ox)',(self.metadata['mpris:trackid'],us)))
+                self.set_position(self.seek)
             self.seek = None
         return True
+
+    def set_position(self, seconds):
+        if self.enabled(3):
+            us = max(0, min(int(self.length*1e6)-1, int(seconds*1e6)))
+            self.call('SetPosition',GLib.Variant('(ox)',(self.metadata['mpris:trackid'],us)))
 
     def motion(self,_,e):
         if self.seek is not None:
@@ -189,11 +211,11 @@ class Player(Surface):
         self.queue_draw()
         return False
 
-    def button(self,cr,i,x):
+    def button(self,cr,i,x,y=101,highlight=None):
         enabled = self.enabled(i)
-        hot = self.highlight==i and enabled
+        hot = (self.highlight if highlight is None else highlight)==i and enabled
         cr.save()
-        cr.translate(x,101)
+        cr.translate(x,y)
         if i==1 or hot:
             cr.arc(0,0,20 if i==1 else 18,0,2*math.pi)
             if i==1:
@@ -217,27 +239,34 @@ class Player(Surface):
         cr.fill()
         cr.restore()
 
-    def render(self,cr,w,h):
-        glass(cr,w,h)
+    def artwork(self,cr,x,y,size,radius):
         cr.save()
-        rounded(cr,16,16,109,109,10)
+        rounded(cr,x,y,size,size,radius)
         cr.clip()
-        if self.pixbuf:
-            cr.translate(16,16)
-            cr.scale(109/self.pixbuf.get_width(),109/self.pixbuf.get_height())
-            Gdk.cairo_set_source_pixbuf(cr,self.pixbuf,0,0)
+        if self.cover:
+            cr.translate(x,y)
+            cr.scale(size/self.cover.get_width(),size/self.cover.get_height())
+            cr.set_source_surface(self.cover)
             cr.paint()
         else:
-            cover.landscape(cr,16,16,109,night=not self.name or not self.art)
+            cover.landscape(cr,x,y,size,night=not self.name or not self.art)
         cr.restore()
+
+    def titles(self):
         name = self.name[len(PREFIX):].split('.')[0] if self.name else ''
         title = self.metadata.get('xesam:title') or name or '暂无音乐'
         artist = self.metadata.get('xesam:artist',[])
         if isinstance(artist,(tuple,list)):
             artist = ' / '.join(str(x) for x in artist)
         subtitle = ' · '.join(str(s) for s in [artist,self.metadata.get('xesam:album')] if s)
+        return title, subtitle or name or '等待播放器开始播放'
+
+    def render(self,cr,w,h):
+        glass(cr,w,h)
+        self.artwork(cr,16,16,109,10)
+        title, subtitle = self.titles()
         text(cr,title,143,35,18,width=w-159,bold=True)
-        text(cr,subtitle or name or '等待播放器开始播放',143,61,13,SOFT,width=w-159)
+        text(cr,subtitle,143,61,13,SOFT,width=w-159)
         for i,x in enumerate(self.controls):
             self.button(cr,i,x)
         pos = self.position()
